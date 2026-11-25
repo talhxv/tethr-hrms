@@ -76,6 +76,21 @@ export class EmployeeIntakeService {
         }
       }
 
+      // A link minted for a hire who already has a record (pre-hire onboarding:
+      // the offer acceptance created it) carries that employee's id as refId.
+      // The submission then belongs to that record instead of creating a new
+      // one; its answers stay on the submission for HR, as for any intake.
+      const refId = submission.metadata?.['refId'];
+      if (typeof refId === 'string' && refId.length > 0) {
+        const existing = await target.findOne(Employee, {
+          where: { id: refId, organizationId } as FindOptionsWhere<Employee>,
+        });
+        if (existing) {
+          await this.forms.markSubmissionProjected(submissionId, 'employee', existing.id, target);
+          return existing;
+        }
+      }
+
       const byMap = new Map<string, string>();
       for (const field of fields) {
         if (!field.mapsTo) continue;

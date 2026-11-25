@@ -32,6 +32,10 @@ const PUBLIC_OPERATIONS: ReadonlySet<string> = new Set([
   'modules/forms/public-forms.resolver.ts:formByLink',
   'modules/forms/public-forms.resolver.ts:prepareFormFileUpload',
   'modules/forms/public-forms.resolver.ts:submitForm',
+  // Pre-hire invite link: no session yet; both verify the signed, single-purpose
+  // invite token (nonce + expiry checked against the onboarding case).
+  'modules/onboarding/onboarding.resolver.ts:preHireInvite',
+  'modules/onboarding/onboarding.resolver.ts:acceptPreHireInvite',
 ]);
 
 // Known gaps, kept explicit so they are visible and this list can only shrink.

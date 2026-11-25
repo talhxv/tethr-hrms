@@ -34,6 +34,7 @@ import { Tooltip } from '../../../components/tooltip/Tooltip';
 import { useListView } from '../../../components/view-bar/useListView';
 import { ViewBar } from '../../../components/view-bar/ViewBar';
 import { useTheme } from '../../../providers/theme/useTheme';
+import { PreHireOnboardingPanel } from '../../onboarding/components/PreHireOnboardingPanel';
 import {
   ACCEPT_OFFER_MUTATION,
   CANDIDATE_DETAIL_QUERY,
@@ -745,6 +746,7 @@ export const CandidatesPage = () => {
                             {offer.hiredEmployeeId ? (
                               <span className="employee-secondary">Employee created</span>
                             ) : null}
+                            {offer.status !== 'draft' ? <PreHireOnboardingPanel offerId={offer.id} /> : null}
                           </div>
                         ))}
 

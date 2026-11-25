@@ -197,7 +197,9 @@ export class AuthorizationService {
   async listAssignableSystemRoleKeys(): Promise<readonly SystemRoleKey[]> {
     const access = await this.getCurrentAccess();
     if (access.roleKeys.includes('tethrAdmin')) {
-      return Object.keys(SYSTEM_ROLES) as SystemRoleKey[];
+      // Pre-hire logins are opened and closed by onboarding itself (offer sent →
+      // activated), never assigned by hand.
+      return (Object.keys(SYSTEM_ROLES) as SystemRoleKey[]).filter((key) => key !== 'preHire');
     }
     if (access.roleKeys.includes('clientAdmin')) {
       return ['clientMember', 'employee'];

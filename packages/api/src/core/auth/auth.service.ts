@@ -31,6 +31,9 @@ type CreateUserData = {
   readonly isWorkspaceCreator?: boolean;
   // True when an administrator chose this password for someone else.
   readonly mustChangePassword?: boolean;
+  // 'invited' for a login whose owner sets the first password through an
+  // invite link (the password given here is a random placeholder nobody knows).
+  readonly status?: 'active' | 'invited';
 };
 
 // Own passwords must be at least this long; administrator-issued ones are
@@ -68,7 +71,7 @@ export class AuthService {
     const user = this.users.create({
       email,
       passwordHash,
-      status: 'active',
+      status: input.status ?? 'active',
       mfaEnabled: false,
       employeeId: input.employeeId ?? null,
       isWorkspaceCreator: input.isWorkspaceCreator ?? false,
@@ -108,6 +111,37 @@ export class AuthService {
     user.passwordHash = await this.passwords.hash(newPassword);
     user.mustChangePassword = false;
     return this.users.save(user);
+  }
+
+  // The owner of an invited login chooses their first password through the
+  // invite link (the link itself is the proof; the caller verifies it). Also
+  // activates the login.
+  async setInitialPassword(userId: UserId, newPassword: string): Promise<User> {
+    const user = await this.getUserById(userId);
+    if (user.status === 'disabled') {
+      throw new ValidationFailedError('This login has been switched off');
+    }
+    if (newPassword.length < MIN_OWN_PASSWORD_LENGTH) {
+      throw new ValidationFailedError(`Choose a password of at least ${MIN_OWN_PASSWORD_LENGTH} characters`);
+    }
+    user.passwordHash = await this.passwords.hash(newPassword);
+    user.mustChangePassword = false;
+    user.status = 'active';
+    return this.users.save(user);
+  }
+
+  // Switch one login off (it can no longer sign in). Idempotent.
+  async disableUser(userId: UserId): Promise<User> {
+    const user = await this.getUserById(userId);
+    if (user.status === 'disabled') return user;
+    user.status = 'disabled';
+    return this.users.save(user);
+  }
+
+  // One login by email in the current workspace (emails are unique per
+  // workspace), or null.
+  findUserByEmail(email: string): Promise<User | null> {
+    return this.users.findOne({ where: { email: email.toLowerCase() } });
   }
 
   listUsers(): Promise<User[]> {

@@ -128,6 +128,7 @@ const buildService = (options: { offers?: Partial<Offer>[]; offer?: Partial<Offe
   } as unknown as PlatformScopeService;
   const tenantContext = {
     getOrganizationId: jest.fn().mockReturnValue(TETHR),
+    getUserId: jest.fn().mockReturnValue('user-hr'),
   } as unknown as TenantContextService;
 
   return {
@@ -196,6 +197,26 @@ describe('OfferService', () => {
     expect(manager.save).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'application-1', stage: 'offer' }),
     );
+  });
+
+  it('announces the sent offer so pre-hire onboarding can open the candidate’s case', async () => {
+    const { service, manager, publisher } = buildService({ offer: { status: 'draft' } });
+    (manager.findOne as jest.Mock).mockImplementation((entity: unknown) =>
+      Promise.resolve(
+        entity === Offer
+          ? { id: OFFER_ID, applicationId: 'application-1', status: 'draft' }
+          : entity === Application
+            ? { id: 'application-1', stage: 'interviewing', outcome: 'active' }
+            : null,
+      ),
+    );
+
+    await service.send(OFFER_ID);
+
+    expect(publisher.publishWithin).toHaveBeenCalledWith(manager, {
+      name: 'offer.sent',
+      payload: { offerId: OFFER_ID, applicationId: 'application-1', sentByUserId: 'user-hr' },
+    });
   });
 
   it('declining ends the application as withdrawn in the same transaction', async () => {

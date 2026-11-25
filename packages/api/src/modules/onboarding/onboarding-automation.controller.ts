@@ -32,7 +32,7 @@ export class OnboardingAutomationController {
     // Typed as unknown so the global ValidationPipe leaves it alone; the body is
     // validated by the contract's own schema (which ignores extra fields).
     @Body() body: unknown,
-  ): Promise<{ readonly ok: true; readonly runId: string; readonly status: string; readonly stage: string }> {
+  ): Promise<{ readonly ok: true; readonly runId: string; readonly step: string; readonly status: string }> {
     const secret = this.config.get('ONBOARDING_AUTOMATION_SECRET');
     if (!secret) {
       throw new ServiceUnavailableException('Onboarding automation is not configured');

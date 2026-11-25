@@ -180,6 +180,15 @@ export const SYSTEM_ROLES: Readonly<Record<SystemRoleKey, SystemRoleDefinition>>
     dataScope: 'own',
     permissions: EMPLOYEE_SELF_SERVICE,
   },
+  // Offer sent, not started yet: their own onboarding case only. Replaced by
+  // 'employee' when HR activates them.
+  preHire: {
+    key: 'preHire',
+    name: 'Pre-hire',
+    portal: 'preHire',
+    dataScope: 'own',
+    permissions: [PERMISSIONS.onboardingSelf],
+  },
 };
 
 export const portalForRoleKeys = (roleKeys: readonly string[]): PortalKind => {
@@ -192,5 +201,6 @@ export const portalForRoleKeys = (roleKeys: readonly string[]): PortalKind => {
   }
   if (roleKeys.includes('clientAdmin') || roleKeys.includes('clientMember')) return 'client';
   if (roleKeys.includes('employee')) return 'employee';
+  if (roleKeys.includes('preHire')) return 'preHire';
   return 'none';
 };

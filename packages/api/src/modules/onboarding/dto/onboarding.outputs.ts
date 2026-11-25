@@ -1,0 +1,281 @@
+import { Field, Float, ID, Int, ObjectType } from '@nestjs/graphql';
+
+import type { OnboardingAutomationRun } from '../entities/onboarding-automation-run.entity';
+import type { OnboardingCase } from '../entities/onboarding-case.entity';
+import type { OnboardingAutomationSettingsRecord } from '../onboarding-automation.service';
+import type { HrOnboardingView, InviteDescription } from '../pre-hire-onboarding.service';
+
+const iso = (value: Date | null): string | null => (value ? value.toISOString() : null);
+
+// What the candidate sees of their own case: the offer terms and their own
+// progress. No internal ids beyond what the portal needs.
+@ObjectType('PreHireOnboarding')
+export class PreHireOnboardingView {
+  @Field(() => ID)
+  id!: string;
+
+  // One of ONBOARDING_CASE_STATUSES (@hrms/shared).
+  @Field()
+  status!: string;
+
+  @Field()
+  candidateName!: string;
+
+  @Field()
+  employerName!: string;
+
+  @Field()
+  jobTitle!: string;
+
+  @Field(() => Float)
+  annualSalary!: number;
+
+  @Field(() => Float)
+  monthlySalary!: number;
+
+  @Field()
+  salaryCurrency!: string;
+
+  @Field()
+  startDate!: string;
+
+  @Field(() => Int, { nullable: true })
+  probationDays!: number | null;
+
+  @Field(() => Int, { nullable: true })
+  noticePeriodDays!: number | null;
+
+  @Field(() => String, { nullable: true })
+  respondedAt!: string | null;
+
+  @Field()
+  hasEmployeeRecord!: boolean;
+
+  @Field(() => String, { nullable: true })
+  formSubmittedAt!: string | null;
+
+  @Field(() => String, { nullable: true })
+  contractSignedAt!: string | null;
+
+  @Field(() => String, { nullable: true })
+  activatedAt!: string | null;
+
+  @Field(() => String, { nullable: true })
+  offerLetterUrl!: string | null;
+
+  @Field(() => String, { nullable: true })
+  contractUrl!: string | null;
+
+  @Field(() => String, { nullable: true })
+  ndaUrl!: string | null;
+}
+
+@ObjectType('OnboardingAutomationRun')
+export class OnboardingAutomationRunView {
+  @Field(() => ID)
+  id!: string;
+
+  // One of ONBOARDING_AUTOMATION_STEPS (@hrms/shared).
+  @Field()
+  step!: string;
+
+  // One of ONBOARDING_AUTOMATION_RUN_STATUSES (@hrms/shared).
+  @Field()
+  status!: string;
+
+  @Field(() => String, { nullable: true })
+  documentUrl!: string | null;
+
+  @Field(() => String, { nullable: true })
+  message!: string | null;
+
+  @Field()
+  createdAt!: string;
+
+  @Field(() => String, { nullable: true })
+  completedAt!: string | null;
+}
+
+// HR's view of a hire's onboarding (from the hiring board).
+@ObjectType('OnboardingCase')
+export class OnboardingCaseView extends PreHireOnboardingView {
+  @Field(() => ID)
+  offerId!: string;
+
+  @Field()
+  personalEmail!: string;
+
+  @Field(() => ID, { nullable: true })
+  employeeId!: string | null;
+
+  @Field(() => ID, { nullable: true })
+  formSubmissionId!: string | null;
+
+  @Field(() => String, { nullable: true })
+  firstSignedInAt!: string | null;
+
+  @Field()
+  inviteExpiresAt!: string;
+
+  // True when the invite was never opened and its link has run out.
+  @Field()
+  inviteExpired!: boolean;
+
+  @Field(() => String, { nullable: true })
+  responseName!: string | null;
+
+  // Why the automatic hire after acceptance failed, if it did.
+  @Field(() => String, { nullable: true })
+  hireIssue!: string | null;
+
+  @Field(() => String, { nullable: true })
+  contractSignedName!: string | null;
+
+  @Field(() => String, { nullable: true })
+  deactivatedAt!: string | null;
+
+  @Field(() => String, { nullable: true })
+  deactivationReason!: string | null;
+
+  @Field(() => String, { nullable: true })
+  salaryLetterUrl!: string | null;
+
+  @Field(() => String, { nullable: true })
+  documentsFolderUrl!: string | null;
+
+  // The current invite link, while the candidate has not set up their login.
+  @Field(() => String, { nullable: true })
+  inviteUrl!: string | null;
+
+  @Field()
+  automationReady!: boolean;
+
+  @Field(() => [OnboardingAutomationRunView])
+  runs!: OnboardingAutomationRunView[];
+}
+
+@ObjectType('PreHireInvite')
+export class PreHireInviteView {
+  @Field()
+  candidateName!: string;
+
+  @Field()
+  employerName!: string;
+
+  @Field()
+  email!: string;
+
+  @Field()
+  alreadySetUp!: boolean;
+}
+
+@ObjectType('InviteLink')
+export class InviteLinkView {
+  @Field()
+  url!: string;
+
+  @Field()
+  expiresAt!: string;
+}
+
+@ObjectType('PreHireFormLink')
+export class PreHireFormLinkView {
+  @Field()
+  token!: string;
+
+  @Field()
+  submitted!: boolean;
+}
+
+@ObjectType('OnboardingAutomationSettings')
+export class OnboardingAutomationSettingsView {
+  @Field(() => String, { nullable: true })
+  webhookUrl!: string | null;
+
+  @Field()
+  enabled!: boolean;
+
+  // Whether ONBOARDING_AUTOMATION_SECRET is set on the server. The secret
+  // itself never leaves the server.
+  @Field()
+  secretConfigured!: boolean;
+
+  @Field()
+  callbackPath!: string;
+
+  @Field()
+  ready!: boolean;
+}
+
+const money = (value: string): number => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.round(parsed * 100) / 100 : 0;
+};
+
+export const toPreHireView = (onboarding: OnboardingCase): PreHireOnboardingView => {
+  const annual = money(onboarding.annualSalary);
+  return {
+    id: onboarding.id,
+    status: onboarding.status,
+    candidateName: onboarding.candidateName,
+    employerName: onboarding.employerName,
+    jobTitle: onboarding.jobTitle,
+    annualSalary: annual,
+    monthlySalary: Math.round((annual / 12) * 100) / 100,
+    salaryCurrency: onboarding.salaryCurrency,
+    startDate: onboarding.startDate,
+    probationDays: onboarding.probationDays,
+    noticePeriodDays: onboarding.noticePeriodDays,
+    respondedAt: iso(onboarding.respondedAt),
+    hasEmployeeRecord: onboarding.employeeId !== null,
+    formSubmittedAt: iso(onboarding.formSubmittedAt),
+    contractSignedAt: iso(onboarding.contractSignedAt),
+    activatedAt: iso(onboarding.activatedAt),
+    offerLetterUrl: onboarding.offerLetterUrl,
+    contractUrl: onboarding.contractUrl,
+    ndaUrl: onboarding.ndaUrl,
+  };
+};
+
+export const toRunView = (run: OnboardingAutomationRun): OnboardingAutomationRunView => ({
+  id: run.id,
+  step: run.step,
+  status: run.status,
+  documentUrl: run.documentUrl,
+  message: run.message,
+  createdAt: run.createdAt.toISOString(),
+  completedAt: iso(run.completedAt),
+});
+
+export const toCaseView = (view: HrOnboardingView): OnboardingCaseView => {
+  const { onboarding } = view;
+  return {
+    ...toPreHireView(onboarding),
+    offerId: onboarding.offerId,
+    personalEmail: onboarding.personalEmail,
+    employeeId: onboarding.employeeId,
+    formSubmissionId: onboarding.formSubmissionId,
+    firstSignedInAt: iso(onboarding.firstSignedInAt),
+    inviteExpiresAt: onboarding.inviteExpiresAt.toISOString(),
+    inviteExpired:
+      onboarding.status === 'invited' &&
+      !onboarding.firstSignedInAt &&
+      onboarding.inviteExpiresAt.getTime() <= Date.now(),
+    responseName: onboarding.responseName,
+    hireIssue: onboarding.hireIssue,
+    contractSignedName: onboarding.contractSignedName,
+    deactivatedAt: iso(onboarding.deactivatedAt),
+    deactivationReason: onboarding.deactivationReason,
+    salaryLetterUrl: onboarding.salaryLetterUrl,
+    documentsFolderUrl: onboarding.documentsFolderUrl,
+    inviteUrl: view.invite?.url ?? null,
+    automationReady: view.automationReady,
+    runs: view.runs.map(toRunView),
+  };
+};
+
+export const toInviteView = (invite: InviteDescription): PreHireInviteView => ({ ...invite });
+
+export const toSettingsView = (
+  record: OnboardingAutomationSettingsRecord,
+): OnboardingAutomationSettingsView => ({ ...record });

@@ -10,8 +10,17 @@ import { useAuth } from '../../auth/hooks/useAuth';
 import {
   ONBOARDING_AUTOMATION_SETTINGS_QUERY,
   UPDATE_ONBOARDING_AUTOMATION_SETTINGS_MUTATION,
-} from '../../employees/graphql/onboarding-automation.operations';
-import { apiOrigin } from '../../employees/onboardingAutomation';
+} from '../../onboarding/graphql/onboarding.operations';
+
+// The API origin the browser already talks to, for showing the callback address.
+const apiOrigin = (): string => {
+  const graphqlUrl: string = import.meta.env.VITE_GRAPHQL_URL ?? 'http://localhost:3000/graphql';
+  try {
+    return new URL(graphqlUrl).origin;
+  } catch {
+    return graphqlUrl.replace(/\/graphql\/?$/, '');
+  }
+};
 
 type OnboardingAutomationSettings = {
   readonly webhookUrl: string | null;
@@ -91,8 +100,8 @@ export const SettingsAutomationsPage = () => {
           <div>
             <h2 className="page-title">Automations</h2>
             <p className="page-subtitle">
-              Connect the onboarding workflow that drafts and sends offer letters, the employee
-              record form, contracts and salary letters.
+              Connect the onboarding workflow that drafts and emails offer letters and portal
+              invites, contracts and salary account letters.
             </p>
           </div>
         </header>

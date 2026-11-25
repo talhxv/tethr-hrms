@@ -1,0 +1,544 @@
+import { randomBytes } from 'node:crypto';
+
+import {
+  toId,
+  type EmployeeId,
+  type FormId,
+  type FormSubmissionId,
+  type OnboardingAutomationStep,
+  type OnboardingCaseId,
+  type OrganizationId,
+  type UserId,
+} from '@hrms/shared';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource, type FindOptionsWhere } from 'typeorm';
+
+import { ConflictError, NotFoundError, ValidationFailedError } from '../../common/errors';
+import { AuditService } from '../../core/audit/audit.service';
+import { AccountInviteTokenService } from '../../core/auth/account-invite-token.service';
+import { AuthService } from '../../core/auth/auth.service';
+import type { User } from '../../core/auth/user.entity';
+import { AuthorizationService } from '../../core/authz/authz.service';
+import { PERMISSIONS } from '../../core/authz/permissions';
+import { DomainEventPublisher } from '../../core/events/domain-event-publisher.service';
+import { PlatformScopeService } from '../../core/tenancy/platform-scope.service';
+import { TenantContextService } from '../../core/tenancy/tenant-context.service';
+import { TenantScopedRepository } from '../../core/tenancy/tenant-scoped.repository';
+import { FormsService } from '../forms/forms.service';
+import { OrganizationService } from '../organization/organization.service';
+import { OfferService } from '../recruitment/offer.service';
+
+import { OnboardingAutomationRun } from './entities/onboarding-automation-run.entity';
+import { OnboardingCase } from './entities/onboarding-case.entity';
+import { OnboardingAutomationService } from './onboarding-automation.service';
+import { ONBOARDING_CASE_REPOSITORY } from './onboarding.tokens';
+import { PreHireInviteService, type InviteLink } from './pre-hire-invite.service';
+
+export type DocumentKind = 'offerLetter' | 'contract' | 'nda' | 'salaryLetter' | 'documentsFolder';
+
+export type HrOnboardingView = {
+  readonly onboarding: OnboardingCase;
+  readonly runs: readonly OnboardingAutomationRun[];
+  readonly invite: InviteLink | null;
+  readonly automationReady: boolean;
+};
+
+export type InviteDescription = {
+  readonly candidateName: string;
+  readonly employerName: string;
+  readonly email: string;
+  readonly alreadySetUp: boolean;
+};
+
+// Two names match when they are the same words, ignoring case and spacing —
+// the typed name is a signature, not a password.
+const normalizeName = (value: string): string => value.trim().replace(/\s+/g, ' ').toLowerCase();
+
+// A login placeholder nobody knows: the owner chooses the real password
+// through the invite link.
+const placeholderPassword = (): string => randomBytes(24).toString('base64url');
+
+// Pre-hire onboarding: an offer goes out → the candidate gets a restricted
+// portal login → accepts (the hire is settled on the offer's issuer's behalf)
+// → fills the onboarding form → signs the contract → HR activates them into a
+// full employee login. The case lives in the employer's workspace; HR reaches
+// it from the Tethr workspace through the platform scope.
+@Injectable()
+export class PreHireOnboardingService {
+  private readonly logger = new Logger(PreHireOnboardingService.name);
+
+  constructor(
+    @Inject(ONBOARDING_CASE_REPOSITORY)
+    private readonly cases: TenantScopedRepository<OnboardingCase>,
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly publisher: DomainEventPublisher,
+    private readonly audit: AuditService,
+    private readonly tenantContext: TenantContextService,
+    private readonly platformScope: PlatformScopeService,
+    private readonly auth: AuthService,
+    private readonly authorization: AuthorizationService,
+    private readonly inviteTokens: AccountInviteTokenService,
+    private readonly offers: OfferService,
+    private readonly organizations: OrganizationService,
+    private readonly forms: FormsService,
+    private readonly invites: PreHireInviteService,
+    private readonly automation: OnboardingAutomationService,
+  ) {}
+
+  // ======== Opening a case (offer.sent consumer; hiring workspace, as sender) ========
+
+  async openFromOffer(offerId: string, sentByUserId: UserId): Promise<OnboardingCase | null> {
+    const record = await this.offers.getOfferRecord(offerId);
+    const { candidate, posting, offer } = record;
+    if (!candidate || !posting) {
+      this.logger.warn(`Offer ${offerId} has no candidate or posting; no onboarding opened`);
+      return null;
+    }
+    const hiringOrganizationId = this.tenantContext.getOrganizationId();
+    const employerId = toId<OrganizationId>(posting.sourceOrganizationId);
+    const employer = await this.organizations.getById(employerId);
+    const employerName = employer?.displayName ?? employer?.legalName ?? 'Your employer';
+
+    return this.platformScope.switchTo(
+      {
+        organizationId: employerId,
+        purpose: 'offer sent opens pre-hire onboarding',
+        resourceType: 'offer',
+        resourceId: offerId,
+      },
+      async () => {
+        const existing = await this.findByOffer(offerId);
+        if (existing) return existing;
+
+        const user = await this.ensurePreHireLogin(candidate.email, employerName);
+        await this.authorization.assignSystemRole(toId<UserId>(user.id), 'preHire');
+        const created = await this.cases.save(
+          this.cases.create({
+            offerId,
+            applicationId: offer.applicationId,
+            hiringOrganizationId,
+            issuedByUserId: sentByUserId,
+            userId: toId<UserId>(user.id),
+            employeeId: null,
+            candidateName: candidate.fullName.trim(),
+            personalEmail: candidate.email.toLowerCase(),
+            jobTitle: posting.title,
+            employerName,
+            annualSalary: offer.baseSalary,
+            salaryCurrency: offer.salaryCurrency,
+            startDate: offer.startDate,
+            probationDays: offer.probationDays,
+            noticePeriodDays: offer.noticePeriodDays,
+            status: 'invited',
+            inviteNonce: this.invites.newNonce(),
+            inviteExpiresAt: this.invites.newExpiry(),
+          }),
+        );
+        await this.audit.record({
+          action: 'open',
+          resourceType: 'onboarding_case',
+          resourceId: created.id,
+          after: { offerId, userId: user.id },
+        });
+        // With the workflow connected, hr@ emails the offer and the portal
+        // invite straight away; otherwise HR copies the invite link by hand.
+        if (await this.automation.isReadyFor(hiringOrganizationId)) {
+          await this.automation.requestRun(created, 'offerEmail', sentByUserId);
+        }
+        return created;
+      },
+    );
+  }
+
+  // ======== HR (Tethr workspace, candidate:manage) ========
+
+  async viewForOffer(offerId: string): Promise<HrOnboardingView | null> {
+    const employerId = await this.employerOfOffer(offerId);
+    // A read after the operator guard: scoped to the employer, not audited per
+    // poll (writes below go through the audited platform switch).
+    return this.tenantContext.run(
+      { organizationId: employerId, userId: this.tenantContext.getUserId() },
+      async () => {
+        const onboarding = await this.findByOffer(offerId);
+        if (!onboarding) return null;
+        return {
+          onboarding,
+          runs: await this.automation.listRuns(onboarding.id),
+          invite:
+            onboarding.status === 'invited' && !onboarding.firstSignedInAt
+              ? this.invites.linkFor(onboarding)
+              : null,
+          automationReady: await this.automation.isReadyFor(onboarding.hiringOrganizationId),
+        };
+      },
+    );
+  }
+
+  async runStep(offerId: string, step: OnboardingAutomationStep): Promise<OnboardingAutomationRun> {
+    const userId = this.requireUserId();
+    return this.inEmployer(offerId, 'run an onboarding step', async (onboarding) => {
+      if (step === 'offerEmail' && onboarding.status === 'invited' && !this.invites.linkFor(onboarding)) {
+        throw new ValidationFailedError('The portal invite has expired. Send a new invite first.');
+      }
+      return this.automation.requestRun(onboarding, step, userId);
+    });
+  }
+
+  async setDocument(offerId: string, kind: DocumentKind, url: string | null): Promise<OnboardingCase> {
+    return this.inEmployer(offerId, 'attach an onboarding document', async (onboarding) => {
+      const value = url?.trim() || null;
+      if (kind === 'offerLetter') onboarding.offerLetterUrl = value;
+      if (kind === 'contract') onboarding.contractUrl = value;
+      if (kind === 'nda') onboarding.ndaUrl = value;
+      if (kind === 'salaryLetter') onboarding.salaryLetterUrl = value;
+      if (kind === 'documentsFolder') onboarding.documentsFolderUrl = value;
+      const saved = await this.cases.save(onboarding);
+      await this.audit.record({
+        action: 'setDocument',
+        resourceType: 'onboarding_case',
+        resourceId: saved.id,
+        after: { kind, set: value !== null },
+      });
+      return saved;
+    });
+  }
+
+  // A fresh link (the old one stops working) with a fresh expiry. Also revives
+  // an invite that died unused.
+  async reissueInvite(offerId: string): Promise<InviteLink> {
+    return this.inEmployer(offerId, 'reissue a pre-hire invite', async (onboarding) => {
+      if (onboarding.status !== 'invited') {
+        throw new ValidationFailedError('Only an offer that is still waiting for an answer can get a new invite.');
+      }
+      if (onboarding.firstSignedInAt) {
+        throw new ValidationFailedError('They have already set up their login. They can sign in with it.');
+      }
+      onboarding.inviteNonce = this.invites.newNonce();
+      onboarding.inviteExpiresAt = this.invites.newExpiry();
+      const saved = await this.cases.save(onboarding);
+      await this.audit.record({ action: 'reissueInvite', resourceType: 'onboarding_case', resourceId: saved.id });
+      const link = this.invites.linkFor(saved);
+      if (!link) throw new ValidationFailedError('This onboarding has no login to invite.');
+      return link;
+    });
+  }
+
+  // Everything done → the login becomes a full employee login.
+  async activate(offerId: string): Promise<OnboardingCase> {
+    return this.inEmployer(offerId, 'activate a hire', async (onboarding) => {
+      const missing: string[] = [];
+      if (onboarding.status !== 'accepted') missing.push('the accepted offer');
+      if (!onboarding.employeeId) missing.push('the employee record');
+      if (!onboarding.formSubmittedAt) missing.push('the onboarding form');
+      if (!onboarding.contractSignedAt) missing.push('the signed contract');
+      if (!onboarding.userId) missing.push('a login');
+      if (missing.length > 0) {
+        throw new ValidationFailedError(`Not ready to activate yet — still waiting for ${missing.join(', ')}.`);
+      }
+      const userId = toId<UserId>(onboarding.userId as string);
+      await this.authorization.replaceSystemRole(userId, 'employee');
+      onboarding.status = 'active';
+      onboarding.activatedAt = new Date();
+      const saved = await this.cases.save(onboarding);
+      await this.audit.record({ action: 'activate', resourceType: 'onboarding_case', resourceId: saved.id });
+      return saved;
+    });
+  }
+
+  // HR switches the portal off (no-show, withdrawn offer, any reason).
+  async deactivate(offerId: string, reason: string | null): Promise<OnboardingCase> {
+    return this.inEmployer(offerId, 'deactivate a pre-hire', async (onboarding) => {
+      if (onboarding.status === 'active') {
+        throw new ValidationFailedError('This person is already an active employee; manage their login in Members.');
+      }
+      return this.close(onboarding, 'deactivated', reason?.trim() || 'Switched off by HR');
+    });
+  }
+
+  // ======== The candidate (employer workspace, onboarding:self) ========
+
+  async mine(): Promise<OnboardingCase> {
+    const userId = this.requireUserId();
+    const onboarding = await this.cases.findOne({
+      where: { userId } as FindOptionsWhere<OnboardingCase>,
+      order: { createdAt: 'DESC' },
+    });
+    if (!onboarding) throw new NotFoundError('No onboarding found for this login');
+    return onboarding;
+  }
+
+  async respond(accept: boolean, typedName: string): Promise<OnboardingCase> {
+    const onboarding = await this.mine();
+    if (onboarding.status !== 'invited') {
+      throw new ValidationFailedError('You have already answered this offer.');
+    }
+    if (normalizeName(typedName) !== normalizeName(onboarding.candidateName)) {
+      throw new ValidationFailedError(`Type your full name exactly as shown: ${onboarding.candidateName}.`);
+    }
+    const saved = await this.dataSource.transaction(async (manager) => {
+      onboarding.status = accept ? 'accepted' : 'declined';
+      onboarding.respondedAt = new Date();
+      onboarding.responseName = typedName.trim();
+      const persisted = await manager.save(onboarding);
+      await this.publisher.publishWithin(manager, {
+        name: 'onboarding.offerResponded',
+        payload: {
+          onboardingCaseId: toId<OnboardingCaseId>(persisted.id),
+          offerId: persisted.offerId,
+          hiringOrganizationId: persisted.hiringOrganizationId,
+          issuedByUserId: persisted.issuedByUserId,
+          response: accept ? 'accepted' : 'declined',
+        },
+      });
+      return persisted;
+    });
+    await this.audit.record({
+      action: accept ? 'acceptOffer' : 'declineOffer',
+      resourceType: 'onboarding_case',
+      resourceId: saved.id,
+    });
+    if (!accept && saved.userId) {
+      // A declined offer closes the portal for good.
+      await this.auth.disableUser(toId<UserId>(saved.userId));
+    }
+    return saved;
+  }
+
+  // The onboarding form, reused until its link expires. Only after the offer is
+  // accepted and the employee record exists (the form fills that record).
+  async formLink(): Promise<{ readonly slug: string; readonly submitted: boolean } | null> {
+    const onboarding = await this.mine();
+    if (onboarding.status !== 'accepted' || !onboarding.employeeId) return null;
+    if (onboarding.formSubmittedAt) {
+      return { slug: onboarding.formLinkSlug ?? '', submitted: true };
+    }
+    if (
+      onboarding.formLinkSlug &&
+      onboarding.formLinkExpiresAt &&
+      onboarding.formLinkExpiresAt.getTime() > Date.now()
+    ) {
+      return { slug: onboarding.formLinkSlug, submitted: false };
+    }
+    const intake = await this.forms.ensureEmployeeIntakeForm();
+    const link = await this.forms.mintLink(toId<FormId>(intake.form.id), onboarding.employeeId);
+    onboarding.formLinkSlug = link.slug;
+    onboarding.formLinkExpiresAt = link.expiresAt;
+    await this.cases.save(onboarding);
+    return { slug: link.slug, submitted: false };
+  }
+
+  async signContract(typedName: string): Promise<OnboardingCase> {
+    const onboarding = await this.mine();
+    if (onboarding.status !== 'accepted') {
+      throw new ValidationFailedError('Accept your offer first.');
+    }
+    if (!onboarding.formSubmittedAt) {
+      throw new ValidationFailedError('Fill in the onboarding form first.');
+    }
+    if (!onboarding.contractUrl) {
+      throw new ValidationFailedError('Your contract is not ready yet.');
+    }
+    if (onboarding.contractSignedAt) return onboarding;
+    if (normalizeName(typedName) !== normalizeName(onboarding.candidateName)) {
+      throw new ValidationFailedError(`Type your full name exactly as shown: ${onboarding.candidateName}.`);
+    }
+    onboarding.contractSignedAt = new Date();
+    onboarding.contractSignedName = typedName.trim();
+    const saved = await this.cases.save(onboarding);
+    await this.audit.record({ action: 'signContract', resourceType: 'onboarding_case', resourceId: saved.id });
+    return saved;
+  }
+
+  // ======== Invite links (public; the link is the credential) ========
+
+  async describeInvite(token: string): Promise<InviteDescription> {
+    const { onboarding, user } = await this.resolveInvite(token);
+    return {
+      candidateName: onboarding.candidateName,
+      employerName: onboarding.employerName,
+      email: user.email,
+      alreadySetUp: onboarding.firstSignedInAt !== null,
+    };
+  }
+
+  async acceptInvite(token: string, password: string): Promise<{ readonly user: User; readonly token: string }> {
+    const invite = this.inviteTokens.verify(token);
+    return this.tenantContext.run({ organizationId: invite.organizationId, userId: invite.userId }, async () => {
+      const { onboarding } = await this.resolveInvite(token);
+      if (onboarding.firstSignedInAt) {
+        throw new ValidationFailedError('Your login is already set up. Sign in with your email and password.');
+      }
+      const user = await this.auth.setInitialPassword(invite.userId, password);
+      onboarding.firstSignedInAt = new Date();
+      await this.cases.save(onboarding);
+      await this.audit.record({ action: 'acceptInvite', resourceType: 'onboarding_case', resourceId: onboarding.id });
+      return { user, token: this.auth.issueToken(user) };
+    });
+  }
+
+  // ======== Consumers (employer workspace unless noted) ========
+
+  // onboarding.offerResponded → settle the offer in the hiring workspace, on
+  // the behalf of the person who sent it (they authorised the hire by sending
+  // it). An offer HR already settled by hand is left alone; any other refusal
+  // (say, the hiring request is not open) is recorded on the case for HR
+  // instead of being retried forever.
+  async settleOffer(input: {
+    readonly onboardingCaseId: string;
+    readonly offerId: string;
+    readonly hiringOrganizationId: OrganizationId;
+    readonly issuedByUserId: UserId;
+    readonly response: 'accepted' | 'declined';
+  }): Promise<void> {
+    const issue = await this.tenantContext.run(
+      { organizationId: input.hiringOrganizationId, userId: input.issuedByUserId },
+      async (): Promise<string | null> => {
+        try {
+          if (input.response === 'accepted') {
+            await this.offers.accept(input.offerId, input.issuedByUserId);
+          } else {
+            await this.offers.decline(input.offerId, 'Declined in the pre-hire portal');
+          }
+          return null;
+        } catch (error) {
+          const record = await this.offers.getOfferRecord(input.offerId).catch(() => null);
+          if (record && record.offer.status !== 'sent') {
+            this.logger.log(`Offer ${input.offerId} was already settled; nothing to do`);
+            return null;
+          }
+          const message = error instanceof Error ? error.message : 'Unknown error';
+          this.logger.warn(`Could not settle offer ${input.offerId} automatically: ${message}`);
+          return message;
+        }
+      },
+    );
+    const onboarding = await this.cases.findById(input.onboardingCaseId);
+    if (onboarding && onboarding.hireIssue !== issue) {
+      onboarding.hireIssue = issue;
+      await this.cases.save(onboarding);
+    }
+  }
+
+  // offer.accepted → the hire exists: link the case and the login to it. Also
+  // covers HR accepting on the candidate's behalf from the hiring board.
+  async linkHiredEmployee(offerId: string, employeeId: EmployeeId): Promise<void> {
+    const onboarding = await this.findByOffer(offerId);
+    if (!onboarding) return;
+    onboarding.employeeId = employeeId;
+    onboarding.hireIssue = null;
+    if (onboarding.status === 'invited') {
+      onboarding.status = 'accepted';
+      onboarding.respondedAt = onboarding.respondedAt ?? new Date();
+    }
+    await this.cases.save(onboarding);
+    if (onboarding.userId) {
+      await this.auth.updateUserEmployeeLink(toId<UserId>(onboarding.userId), employeeId);
+    }
+  }
+
+  // form.submitted (employee intake) → tick the form step for the hire it
+  // belongs to (the link's refId is their employee id).
+  async recordFormSubmission(submissionId: FormSubmissionId): Promise<void> {
+    const { submission } = await this.forms.getSubmissionForProjection(submissionId);
+    const refId = submission.metadata?.['refId'];
+    if (typeof refId !== 'string') return;
+    const onboarding = await this.cases.findOne({
+      where: { employeeId: refId } as FindOptionsWhere<OnboardingCase>,
+    });
+    if (!onboarding || onboarding.formSubmittedAt) return;
+    onboarding.formSubmittedAt = submission.submittedAt;
+    onboarding.formSubmissionId = submission.id;
+    await this.cases.save(onboarding);
+  }
+
+  // ======== Internals ========
+
+  private async resolveInvite(token: string): Promise<{ onboarding: OnboardingCase; user: User }> {
+    const invite = this.inviteTokens.verify(token);
+    return this.tenantContext.run({ organizationId: invite.organizationId, userId: null }, async () => {
+      const onboarding = await this.cases.findOne({
+        where: { userId: invite.userId } as FindOptionsWhere<OnboardingCase>,
+        order: { createdAt: 'DESC' },
+      });
+      const expired = 'This invite link is invalid or has expired. Ask Tethr HR for a new one.';
+      if (!onboarding || onboarding.inviteNonce !== invite.nonce) throw new ValidationFailedError(expired);
+      if (onboarding.status === 'declined' || onboarding.status === 'deactivated') {
+        throw new ValidationFailedError('This onboarding has been closed.');
+      }
+      if (!onboarding.firstSignedInAt && onboarding.inviteExpiresAt.getTime() <= Date.now()) {
+        throw new ValidationFailedError(expired);
+      }
+      const user = await this.auth.getUserById(invite.userId);
+      if (user.status === 'disabled') throw new ValidationFailedError('This login has been switched off.');
+      return { onboarding, user };
+    });
+  }
+
+  private async ensurePreHireLogin(email: string, employerName: string): Promise<User> {
+    const existing = await this.auth.findUserByEmail(email);
+    if (existing) {
+      if (existing.employeeId) {
+        throw new ConflictError(
+          `${email} already has an employee login at ${employerName}, so no pre-hire login was created.`,
+        );
+      }
+      return existing;
+    }
+    return this.auth.createUser({ email, password: placeholderPassword(), status: 'invited' });
+  }
+
+  private async close(
+    onboarding: OnboardingCase,
+    status: 'deactivated',
+    reason: string,
+  ): Promise<OnboardingCase> {
+    onboarding.status = status;
+    onboarding.deactivatedAt = new Date();
+    onboarding.deactivationReason = reason;
+    const saved = await this.cases.save(onboarding);
+    if (saved.userId) await this.auth.disableUser(toId<UserId>(saved.userId));
+    await this.audit.record({
+      action: status,
+      resourceType: 'onboarding_case',
+      resourceId: saved.id,
+      after: { reason },
+    });
+    return saved;
+  }
+
+  // Guard (operator), find the employer, then do the write there through the
+  // audited platform switch.
+  private async inEmployer<TResult>(
+    offerId: string,
+    purpose: string,
+    work: (onboarding: OnboardingCase) => Promise<TResult>,
+  ): Promise<TResult> {
+    const employerId = await this.employerOfOffer(offerId);
+    return this.platformScope.switchTo(
+      { organizationId: employerId, purpose, resourceType: 'offer', resourceId: offerId },
+      async () => {
+        const onboarding = await this.findByOffer(offerId);
+        if (!onboarding) throw new NotFoundError('This offer has no onboarding yet', { offerId });
+        return work(onboarding);
+      },
+    );
+  }
+
+  private async employerOfOffer(offerId: string): Promise<OrganizationId> {
+    await this.platformScope.assertOperator(PERMISSIONS.candidateManage);
+    const record = await this.offers.getOfferRecord(offerId);
+    if (!record.posting) throw new NotFoundError('The offer’s job posting is missing', { offerId });
+    return toId<OrganizationId>(record.posting.sourceOrganizationId);
+  }
+
+  private findByOffer(offerId: string): Promise<OnboardingCase | null> {
+    return this.cases.findOne({ where: { offerId } as FindOptionsWhere<OnboardingCase> });
+  }
+
+  private requireUserId(): UserId {
+    const userId = this.tenantContext.getUserId();
+    if (!userId) throw new ValidationFailedError('Sign in first.');
+    return userId;
+  }
+}

@@ -25,6 +25,9 @@ import { ApplyPage } from '../modules/forms/pages/ApplyPage';
 import { EmployeeIntakePage } from '../modules/forms/pages/EmployeeIntakePage';
 import { OnboardingIntakePage } from '../modules/forms/pages/OnboardingIntakePage';
 import { LeaveTriagePage } from '../modules/leave/pages/LeaveTriagePage';
+import { PreHireFormPage } from '../modules/onboarding/pages/PreHireFormPage';
+import { PreHireInvitePage } from '../modules/onboarding/pages/PreHireInvitePage';
+import { PreHirePortalPage } from '../modules/onboarding/pages/PreHirePortalPage';
 import { CandidatesPage } from '../modules/recruitment/pages/CandidatesPage';
 import { HiringRequestsPage } from '../modules/recruitment/pages/HiringRequestsPage';
 import { InterviewsPage } from '../modules/recruitment/pages/InterviewsPage';
@@ -81,7 +84,14 @@ export const AppRouter = () => (
       {/* Anonymous new-hire intake; same signed-link credential, brand-styled
           multi-step surface. */}
       <Route path="/onboarding/:token" element={<EmployeeIntakePage />} />
+      {/* Pre-hire invite link (public; the link is the credential). */}
+      <Route path="/invite/:token" element={<PreHireInvitePage />} />
       <Route element={<RequireAuth />}>
+        {/* The pre-hire portal: its own restricted surface, no app shell. */}
+        <Route element={<RequirePortal portals={['preHire']} />}>
+          <Route path="/welcome" element={<PreHirePortalPage />} />
+          <Route path="/welcome/form" element={<PreHireFormPage />} />
+        </Route>
         {/* Settings replace the shell: their own full-screen sidebar surface. */}
         <Route
           element={<RequirePortal portals={['tethr', 'client']} roleKeys={SETTINGS_ROLE_KEYS} />}

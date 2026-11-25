@@ -150,3 +150,24 @@ export const RESET_WORKSPACE_USER_PASSWORD_MUTATION = gql`
     }
   }
 `;
+
+// Pre-hire invite link: who it is for, then choosing the first password (which
+// signs them in).
+export const PRE_HIRE_INVITE_QUERY = gql`
+  query PreHireInvite($token: String!) {
+    preHireInvite(token: $token) {
+      candidateName
+      employerName
+      email
+      alreadySetUp
+    }
+  }
+`;
+
+export const ACCEPT_PRE_HIRE_INVITE_MUTATION = gql`
+  mutation AcceptPreHireInvite($input: AcceptPreHireInviteInput!) {
+    acceptPreHireInvite(input: $input) {
+      ${AUTH_PAYLOAD}
+    }
+  }
+`;

@@ -3181,51 +3181,6 @@ button,
   min-height: 64px;
 }
 
-/* Onboarding automation: the run row (what the next run acts on + the button),
-   the manual stage picker, then the run history. */
-.onboarding-automation {
-  display: grid;
-  gap: var(--hrms-space-3);
-}
-
-.onboarding-automation-run {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--hrms-space-3);
-  padding: var(--hrms-space-3);
-  background: var(--hrms-color-background-secondary);
-  border: 1px solid var(--hrms-color-border-light);
-  border-radius: var(--hrms-radius-md);
-}
-
-.onboarding-automation-run > div {
-  display: grid;
-  gap: var(--hrms-space-1);
-  min-width: 0;
-  max-width: 60ch;
-}
-
-.onboarding-automation-stage {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--hrms-space-2);
-}
-
-.onboarding-automation-stage .field {
-  flex: 1 1 220px;
-  max-width: 320px;
-  margin-bottom: 0;
-}
-
-/* The explanation and run messages are sentences, not table cells: wrap them. */
-.onboarding-automation .employee-secondary {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
 .automation-callback {
   display: flex;
   flex-wrap: wrap;
@@ -8067,4 +8022,284 @@ label.record-field-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------------------
+   Pre-hire portal (/welcome): a restricted surface of its own — no app shell,
+   just the employer's name, the four steps and log out.
+   --------------------------------------------------------------------------- */
+.prehire-surface {
+  min-height: 100dvh;
+  background: var(--hrms-color-background-secondary);
+  color: var(--hrms-color-text-primary);
+}
+
+.prehire-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hrms-space-3);
+  padding: var(--hrms-space-3) var(--hrms-space-6);
+  background: var(--hrms-color-background-primary);
+  border-bottom: 1px solid var(--hrms-color-border-light);
+}
+
+.prehire-employer {
+  font-size: var(--hrms-font-size-xs);
+  color: var(--hrms-color-text-tertiary);
+}
+
+.prehire-main {
+  display: grid;
+  gap: var(--hrms-space-5);
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: var(--hrms-space-8) var(--hrms-space-4);
+}
+
+.prehire-hero {
+  display: grid;
+  gap: var(--hrms-space-2);
+}
+
+.prehire-title {
+  margin: 0;
+  font-size: var(--hrms-font-size-xl);
+  font-weight: var(--hrms-font-weight-semi-bold);
+  text-wrap: balance;
+}
+
+.prehire-subtitle,
+.prehire-copy {
+  margin: 0;
+  color: var(--hrms-color-text-secondary);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.prehire-steps {
+  display: grid;
+  gap: var(--hrms-space-2);
+}
+
+.prehire-step {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: var(--hrms-space-3);
+  padding: var(--hrms-space-4);
+  background: var(--hrms-color-background-primary);
+  border: 1px solid var(--hrms-color-border-light);
+  border-radius: var(--hrms-radius-md);
+}
+
+.prehire-step.is-current {
+  border-color: var(--hrms-color-border-blue);
+  box-shadow: var(--hrms-box-shadow-light);
+}
+
+.prehire-step.is-upcoming {
+  opacity: 0.72;
+}
+
+.prehire-step-marker {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--hrms-radius-rounded);
+  font-size: var(--hrms-font-size-xs);
+  font-weight: var(--hrms-font-weight-semi-bold);
+  color: var(--hrms-color-text-secondary);
+  background: var(--hrms-color-background-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.prehire-step.is-current .prehire-step-marker {
+  color: var(--hrms-color-text-inverted);
+  background: var(--hrms-color-accent-accent9);
+}
+
+.prehire-step.is-done .prehire-step-marker {
+  color: var(--hrms-color-accent-accent11);
+  background: var(--hrms-color-accent-accent3);
+}
+
+.prehire-step-body {
+  display: grid;
+  gap: var(--hrms-space-1);
+  min-width: 0;
+}
+
+.prehire-step-title {
+  margin: 0;
+  font-size: var(--hrms-font-size-md);
+  font-weight: var(--hrms-font-weight-semi-bold);
+  line-height: 28px;
+}
+
+.prehire-step-summary {
+  margin: 0;
+  font-size: var(--hrms-font-size-sm);
+  color: var(--hrms-color-text-tertiary);
+}
+
+.prehire-step-content {
+  display: grid;
+  gap: var(--hrms-space-4);
+  margin-top: var(--hrms-space-3);
+  justify-items: start;
+}
+
+.prehire-step-content .field {
+  width: 100%;
+  max-width: 420px;
+  margin-bottom: 0;
+}
+
+.prehire-terms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--hrms-space-3) var(--hrms-space-5);
+  width: 100%;
+  margin: 0;
+  padding: var(--hrms-space-4);
+  background: var(--hrms-color-background-secondary);
+  border-radius: var(--hrms-radius-md);
+}
+
+.prehire-terms dt {
+  font-size: var(--hrms-font-size-xs);
+  color: var(--hrms-color-text-tertiary);
+}
+
+.prehire-terms dd {
+  margin: 0;
+  font-weight: var(--hrms-font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.prehire-number {
+  font-variant-numeric: tabular-nums;
+}
+
+.prehire-actions,
+.prehire-documents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hrms-space-2);
+}
+
+.prehire-step-content form {
+  display: grid;
+  gap: var(--hrms-space-4);
+  justify-items: start;
+  width: 100%;
+}
+
+/* Pre-hire onboarding on the hiring board (HR). */
+.prehire-panel {
+  display: grid;
+  gap: var(--hrms-space-3);
+  flex-basis: 100%;
+  margin-top: var(--hrms-space-2);
+  padding: var(--hrms-space-3);
+  background: var(--hrms-color-background-primary);
+  border: 1px solid var(--hrms-color-border-light);
+  border-radius: var(--hrms-radius-md);
+}
+
+.prehire-panel-head,
+.prehire-panel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hrms-space-2);
+}
+
+.prehire-panel-head .prehire-icon-button {
+  margin-left: auto;
+}
+
+.prehire-icon-button {
+  padding-inline: var(--hrms-space-2);
+}
+
+.prehire-checklist,
+.prehire-runs {
+  display: grid;
+  gap: var(--hrms-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.prehire-checklist li {
+  display: grid;
+  grid-template-columns: 16px 150px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--hrms-space-2);
+}
+
+.prehire-check {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--hrms-color-border-strong);
+  border-radius: var(--hrms-radius-rounded);
+}
+
+.prehire-checklist li.is-done .prehire-check {
+  background: var(--hrms-color-accent-accent9);
+  border-color: var(--hrms-color-accent-accent9);
+}
+
+.prehire-check-label {
+  font-weight: var(--hrms-font-weight-medium);
+}
+
+.prehire-checklist .employee-secondary,
+.prehire-runs .employee-secondary {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.prehire-documents-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--hrms-space-2) var(--hrms-space-3);
+}
+
+.prehire-documents-grid .field {
+  margin-bottom: 0;
+}
+
+.prehire-document-input {
+  display: flex;
+  gap: var(--hrms-space-2);
+}
+
+.prehire-document-input input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.prehire-runs li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hrms-space-2);
+}
+
+@media (max-width: 640px) {
+  .prehire-topbar {
+    padding-inline: var(--hrms-space-4);
+  }
+
+  .prehire-checklist li {
+    grid-template-columns: 16px minmax(0, 1fr);
+  }
+
+  .prehire-checklist li .employee-secondary {
+    grid-column: 2;
+  }
 }

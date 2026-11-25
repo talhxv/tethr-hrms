@@ -55,6 +55,12 @@ const configObjectSchema = z.object({
     .string()
     .min(32, 'ONBOARDING_AUTOMATION_SECRET must be at least 32 characters')
     .optional(),
+  // The web app's public origin (e.g. https://app.tethrhq.com). Pre-hire
+  // invite links point here; without it they fall back to localhost.
+  PUBLIC_APP_URL: z.string().url().optional(),
+  // How long a pre-hire invite link stays valid. An invite nobody opens in
+  // this window dies, and the login it would have opened stays unusable.
+  PRE_HIRE_INVITE_TTL_DAYS: z.coerce.number().int().positive().default(14),
 
   // A weak JWT secret is a security hole; require real entropy.
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),

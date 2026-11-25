@@ -33,3 +33,14 @@ export type FormLinkClaims = {
   // consumer interprets it.
   readonly refId?: string;
 };
+
+// Minted for an account invite: the link a new login (a pre-hire) opens to
+// choose their first password. No `sub`/`org` at the top level, so it can never
+// be used as a session; the nonce lets the issuer revoke an older link by
+// minting a new one.
+export type AccountInviteClaims = {
+  readonly type: 'account-invite';
+  readonly userId: string;
+  readonly organizationId: string;
+  readonly nonce: string;
+};

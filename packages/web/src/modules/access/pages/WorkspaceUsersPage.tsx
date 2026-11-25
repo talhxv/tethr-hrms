@@ -71,6 +71,7 @@ const roleLabels: Record<SystemRoleKey, string> = {
   clientAdmin: 'Client administrator',
   clientMember: 'Client member',
   employee: 'Employee',
+  preHire: 'Pre-hire (onboarding)',
 };
 
 const isSystemRoleKey = (value: string): value is SystemRoleKey =>

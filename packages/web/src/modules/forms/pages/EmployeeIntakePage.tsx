@@ -46,9 +46,17 @@ type PreparedUploadAccess = {
 // data flow mirrors the apply page — formByLink, prepareFormFileUpload +
 // signed-URL upload, submitForm — reusing the OnboardingFlow chrome with this
 // surface's own scoped styling.
-export const EmployeeIntakePage = () => {
+type EmployeeIntakePageProps = {
+  // Inside the pre-hire portal the link comes from the signed-in hire's case
+  // rather than the URL, and a way back to their checklist follows success.
+  readonly token?: string;
+  readonly afterSubmit?: ReactNode;
+};
+
+export const EmployeeIntakePage = ({ token: tokenProp, afterSubmit }: EmployeeIntakePageProps = {}) => {
   const confirm = useConfirm();
-  const { token = '' } = useParams<{ token: string }>();
+  const params = useParams<{ token: string }>();
+  const token = tokenProp ?? params.token ?? '';
   const { data, loading, error } = useQuery<{ readonly formByLink: IntakeFormRecord }>(
     INTAKE_FORM_BY_LINK_QUERY,
     { variables: { token }, skip: token.length === 0, fetchPolicy: 'network-only' },
@@ -212,7 +220,12 @@ export const EmployeeIntakePage = () => {
     );
   }
   if (receipt !== null) {
-    return inCard(<IntakeSuccess reference={receipt.id.slice(0, 8)} />);
+    return inCard(
+      <>
+        <IntakeSuccess reference={receipt.id.slice(0, 8)} />
+        {afterSubmit ?? null}
+      </>,
+    );
   }
 
   return (

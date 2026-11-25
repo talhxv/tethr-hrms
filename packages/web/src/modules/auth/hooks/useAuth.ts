@@ -121,6 +121,11 @@ export const useAuth = () => {
     throw new Error('Sign up did not return a session');
   };
 
+  // A session obtained outside the forms above (a pre-hire invite link).
+  const establishSession = (next: AuthSession): void => {
+    setSession(applyRememberedWorkspace(next));
+  };
+
   const logout = async (): Promise<void> => {
     setSession(null);
     await apollo.clearStore();
@@ -134,6 +139,7 @@ export const useAuth = () => {
     selectWorkspace,
     switchWorkspace,
     signUp,
+    establishSession,
     logout,
   };
 };

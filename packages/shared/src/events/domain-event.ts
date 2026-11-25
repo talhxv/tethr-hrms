@@ -7,7 +7,7 @@ import type {
   FormTarget,
   HiringRequestStatus,
   InvoiceType,
-  OnboardingAutomationStage,
+  OnboardingAutomationStep,
   SeparationType,
 } from '../domain/enums';
 import type {
@@ -35,6 +35,7 @@ import type {
   LeaveRequestId,
   LeaveTypeId,
   OnboardingAutomationRunId,
+  OnboardingCaseId,
   OrganizationId,
   PayrollRunId,
   PositionId,
@@ -76,6 +77,7 @@ export const DOMAIN_EVENT_NAMES = [
   'benefits.enrollmentChanged',
   'hiringRequest.submitted',
   'hiringRequest.updated',
+  'offer.sent',
   'offer.accepted',
   'form.submitted',
   'announcement.published',
@@ -87,6 +89,7 @@ export const DOMAIN_EVENT_NAMES = [
   'payroll.finalized',
   'invoice.issued',
   'onboarding.automationRequested',
+  'onboarding.offerResponded',
 ] as const;
 
 export type DomainEventName = (typeof DOMAIN_EVENT_NAMES)[number];
@@ -224,6 +227,13 @@ export type DomainEventPayloads = {
     // second lookup in another aggregate.
     readonly positionTitle: string;
   };
+  // An offer went out to the candidate. The pre-hire onboarding opens a case
+  // (and the candidate's portal login) from it.
+  'offer.sent': {
+    readonly offerId: string;
+    readonly applicationId: ApplicationId;
+    readonly sentByUserId: UserId;
+  };
   'offer.accepted': {
     // The hire is complete; compensation records the employee's first revision
     // from these snapshotted terms instead of a synchronous cross-module call.
@@ -296,12 +306,21 @@ export type DomainEventPayloads = {
     readonly issueDate: string;
     readonly dueDate: string;
   };
-  // HR pressed "Run automation": the relay hands the run to the external
-  // workflow (n8n) outside the request, so a slow webhook never blocks the UI.
+  // HR asked the external workflow (n8n) for a document step; the relay hands
+  // the run over outside the request, so a slow webhook never blocks the UI.
   'onboarding.automationRequested': {
     readonly onboardingAutomationRunId: OnboardingAutomationRunId;
-    readonly employeeId: EmployeeId;
-    readonly stage: OnboardingAutomationStage;
+    readonly onboardingCaseId: OnboardingCaseId;
+    readonly step: OnboardingAutomationStep;
+  };
+  // The candidate accepted or declined in the pre-hire portal. Published in
+  // the employer's workspace; the hiring side settles the offer from it.
+  'onboarding.offerResponded': {
+    readonly onboardingCaseId: OnboardingCaseId;
+    readonly offerId: string;
+    readonly hiringOrganizationId: OrganizationId;
+    readonly issuedByUserId: UserId;
+    readonly response: 'accepted' | 'declined';
   };
 };
 

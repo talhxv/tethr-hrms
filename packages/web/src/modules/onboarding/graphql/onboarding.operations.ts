@@ -1,0 +1,155 @@
+import { gql } from '@apollo/client';
+
+const PRE_HIRE_FIELDS = `
+  id
+  status
+  candidateName
+  employerName
+  jobTitle
+  annualSalary
+  monthlySalary
+  salaryCurrency
+  startDate
+  probationDays
+  noticePeriodDays
+  respondedAt
+  hasEmployeeRecord
+  formSubmittedAt
+  contractSignedAt
+  activatedAt
+  offerLetterUrl
+  contractUrl
+  ndaUrl
+`;
+
+// ---- The pre-hire portal ----
+
+export const MY_PRE_HIRE_ONBOARDING_QUERY = gql`
+  query MyPreHireOnboarding {
+    myPreHireOnboarding {
+      ${PRE_HIRE_FIELDS}
+    }
+  }
+`;
+
+export const MY_PRE_HIRE_FORM_LINK_QUERY = gql`
+  query MyPreHireFormLink {
+    myPreHireFormLink {
+      token
+      submitted
+    }
+  }
+`;
+
+export const RESPOND_TO_OFFER_MUTATION = gql`
+  mutation RespondToOffer($input: RespondToOfferInput!) {
+    respondToOffer(input: $input) {
+      ${PRE_HIRE_FIELDS}
+    }
+  }
+`;
+
+export const SIGN_ONBOARDING_CONTRACT_MUTATION = gql`
+  mutation SignOnboardingContract($input: SignContractInput!) {
+    signOnboardingContract(input: $input) {
+      ${PRE_HIRE_FIELDS}
+    }
+  }
+`;
+
+// ---- HR on the hiring board ----
+
+export const ONBOARDING_FOR_OFFER_QUERY = gql`
+  query OnboardingForOffer($offerId: ID!) {
+    onboardingForOffer(offerId: $offerId) {
+      ${PRE_HIRE_FIELDS}
+      offerId
+      personalEmail
+      employeeId
+      formSubmissionId
+      firstSignedInAt
+      inviteExpiresAt
+      inviteExpired
+      responseName
+      hireIssue
+      contractSignedName
+      deactivatedAt
+      deactivationReason
+      salaryLetterUrl
+      documentsFolderUrl
+      inviteUrl
+      automationReady
+      runs {
+        id
+        step
+        status
+        documentUrl
+        message
+        createdAt
+        completedAt
+      }
+    }
+  }
+`;
+
+export const RUN_ONBOARDING_STEP_MUTATION = gql`
+  mutation RunOnboardingStep($input: RunOnboardingStepInput!) {
+    runOnboardingStep(input: $input) {
+      id
+      status
+    }
+  }
+`;
+
+export const SET_ONBOARDING_DOCUMENT_MUTATION = gql`
+  mutation SetOnboardingDocument($input: SetOnboardingDocumentInput!) {
+    setOnboardingDocument(input: $input)
+  }
+`;
+
+export const REISSUE_PRE_HIRE_INVITE_MUTATION = gql`
+  mutation ReissuePreHireInvite($offerId: ID!) {
+    reissuePreHireInvite(offerId: $offerId) {
+      url
+      expiresAt
+    }
+  }
+`;
+
+export const ACTIVATE_PRE_HIRE_MUTATION = gql`
+  mutation ActivatePreHire($offerId: ID!) {
+    activatePreHire(offerId: $offerId)
+  }
+`;
+
+export const DEACTIVATE_PRE_HIRE_MUTATION = gql`
+  mutation DeactivatePreHire($input: DeactivateOnboardingInput!) {
+    deactivatePreHire(input: $input)
+  }
+`;
+
+// ---- Settings → Automations ----
+
+export const ONBOARDING_AUTOMATION_SETTINGS_QUERY = gql`
+  query OnboardingAutomationSettings {
+    onboardingAutomationSettings {
+      webhookUrl
+      enabled
+      secretConfigured
+      callbackPath
+      ready
+    }
+  }
+`;
+
+export const UPDATE_ONBOARDING_AUTOMATION_SETTINGS_MUTATION = gql`
+  mutation UpdateOnboardingAutomationSettings($input: UpdateOnboardingAutomationSettingsInput!) {
+    updateOnboardingAutomationSettings(input: $input) {
+      webhookUrl
+      enabled
+      secretConfigured
+      callbackPath
+      ready
+    }
+  }
+`;

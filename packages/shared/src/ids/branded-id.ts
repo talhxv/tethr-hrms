@@ -80,6 +80,7 @@ export type DocumentId = Brand<string, 'DocumentId'>;
 
 // --- Onboarding automation ---
 export type OnboardingAutomationRunId = Brand<string, 'OnboardingAutomationRunId'>;
+export type OnboardingCaseId = Brand<string, 'OnboardingCaseId'>;
 
 // Cast a raw string (from the DB, GraphQL input, or a URL param) into a branded
 // id. This is a deliberate trust-boundary escape hatch — only call it where a

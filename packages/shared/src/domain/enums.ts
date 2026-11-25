@@ -39,11 +39,15 @@ export type SystemRoleKey =
   | 'tethrFinance'
   | 'clientAdmin'
   | 'clientMember'
-  | 'employee';
+  | 'employee'
+  // A hire who has been sent an offer but has not started: signs in to a
+  // restricted portal to accept the offer, fill the onboarding form and sign
+  // the contract. Switched to 'employee' on activation.
+  | 'preHire';
 
 // A person can hold more than one role. The portal is a presentation choice made
 // from their effective roles; authorization continues to use permissions.
-export type PortalKind = 'tethr' | 'client' | 'employee' | 'none';
+export type PortalKind = 'tethr' | 'client' | 'employee' | 'preHire' | 'none';
 
 export type OrganizationKind = 'tethr' | 'client';
 
@@ -204,23 +208,29 @@ export type PaymentMode = 'bank' | 'cash' | 'cheque';
 
 export type EmployeeOffboardingTaskStatus = EmployeeOnboardingTaskStatus;
 
-// Onboarding automation (n8n). The stages mirror the Status tags the Notion
-// automation already branches on: each document has a Review step (drafted, HR
-// checks it) and a Sent step (delivered to the person). The external workflow
-// decides what a run does at each stage; the HRMS records where a person is.
-export const ONBOARDING_AUTOMATION_STAGES = [
-  'preOnboard',
-  'offerLetterReview',
-  'offerLetterSent',
-  'employeeRecordReview',
-  'employeeRecordSent',
-  'contractLetterReview',
-  'contractLetterSent',
-  'salaryLetterReview',
-  'salaryLetterGenerated',
-  'completed',
+// Pre-hire onboarding: one case per offer sent, living in the employer's
+// workspace. invited → (candidate) accepted | declined → active once HR
+// activates; deactivated when HR switches it off or the invite dies unused.
+export const ONBOARDING_CASE_STATUSES = [
+  'invited',
+  'accepted',
+  'declined',
+  'active',
+  'deactivated',
 ] as const;
-export type OnboardingAutomationStage = (typeof ONBOARDING_AUTOMATION_STAGES)[number];
+export type OnboardingCaseStatus = (typeof ONBOARDING_CASE_STATUSES)[number];
+
+// The documents the external workflow (n8n) produces or sends for a case.
+// offerLetter: draft the offer letter. offerEmail: email the offer and the
+// portal invite from hr@. contract: draft the contract and NDA. salaryLetter:
+// the salary account opening letter for the bank.
+export const ONBOARDING_AUTOMATION_STEPS = [
+  'offerLetter',
+  'offerEmail',
+  'contract',
+  'salaryLetter',
+] as const;
+export type OnboardingAutomationStep = (typeof ONBOARDING_AUTOMATION_STEPS)[number];
 
 // queued: recorded, waiting for the outbox relay. delivered: the workflow
 // accepted the webhook. succeeded/failed: the workflow reported back (or the

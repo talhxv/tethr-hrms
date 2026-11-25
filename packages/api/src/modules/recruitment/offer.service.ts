@@ -108,6 +108,10 @@ export class OfferService {
       if (offer.status !== 'draft') {
         throw new ConflictError('Only a draft offer can be sent');
       }
+      const sentByUserId = this.tenantContext.getUserId();
+      if (!sentByUserId) {
+        throw new ValidationFailedError('An offer is sent by a signed-in member of staff');
+      }
       offer.status = 'sent';
       offer.sentAt = new Date();
       const persisted = await manager.save(offer);
@@ -115,6 +119,15 @@ export class OfferService {
       // internal. The stage is never rolled back — decline/withdraw only end the
       // outcome, leaving the reached stage as history.
       await this.moveApplicationStage(manager, persisted.applicationId, 'offer');
+      // Pre-hire onboarding opens the candidate's case and portal login from this.
+      await this.publisher.publishWithin(manager, {
+        name: 'offer.sent',
+        payload: {
+          offerId: persisted.id,
+          applicationId: toId<ApplicationId>(persisted.applicationId),
+          sentByUserId,
+        },
+      });
       return persisted;
     });
     return this.compose(saved);
@@ -390,6 +403,17 @@ export class OfferService {
       posting: accepted.posting,
       employeeId: accepted.employeeId,
     };
+  }
+
+  // Published read for pre-hire onboarding: one offer with its candidate and
+  // posting (title, and the employer workspace the hire lands in). Runs in the
+  // hiring (Tethr) workspace; the caller establishes that tenant.
+  async getOfferRecord(offerId: string): Promise<OfferRecord> {
+    const offer = await this.offers.findById(offerId);
+    if (!offer) {
+      throw new NotFoundError('Offer not found', { id: offerId });
+    }
+    return this.compose(offer);
   }
 
   async listOffers(): Promise<OfferRecord[]> {

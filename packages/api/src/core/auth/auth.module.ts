@@ -10,6 +10,7 @@ import { AuthResolver } from './auth.resolver';
 import { AuthService } from './auth.service';
 import { USER_REPOSITORY } from './auth.tokens';
 import { EmployeeLifecycleConsumer } from './employee-lifecycle.consumer';
+import { AccountInviteTokenService } from './account-invite-token.service';
 import { FormTokenService } from './form-token.service';
 import { PasswordService } from './password.service';
 import { User } from './user.entity';
@@ -34,9 +35,10 @@ import { User } from './user.entity';
     AuthService,
     AuthResolver,
     FormTokenService,
+    AccountInviteTokenService,
     EmployeeLifecycleConsumer,
     provideTenantScopedRepository(USER_REPOSITORY, User),
   ],
-  exports: [AuthService, PasswordService, FormTokenService],
+  exports: [AuthService, PasswordService, FormTokenService, AccountInviteTokenService],
 })
 export class AuthModule {}

@@ -80,6 +80,9 @@ export const PERMISSIONS = {
   hardwareRequestApprove: 'hardware-request:approve',
   hardwareRequestOwnRead: 'hardware-request:own:read',
   hardwareRequestOwnWrite: 'hardware-request:own:write',
+  // A pre-hire's own onboarding case: their offer, form and contract — and
+  // nothing else in the workspace.
+  onboardingSelf: 'onboarding:self',
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
