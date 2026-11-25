@@ -20,9 +20,11 @@ import {
   SIGN_ONBOARDING_CONTRACT_MUTATION,
 } from '../graphql/onboarding.operations';
 import {
+  basisLabels,
   daysLabel,
   errorMessage,
   monthlyPay,
+  offerExpired,
   sameName,
   type PreHireOnboarding,
 } from '../onboarding.shared';
@@ -181,6 +183,7 @@ export const PreHirePortalPage = () => {
   }
 
   const firstName = onboarding.candidateName.split(' ')[0];
+  const expired = offerExpired(onboarding);
   const accepted = onboarding.status === 'accepted' || onboarding.status === 'active';
 
   const onRespond = async (accept: boolean): Promise<void> => {
@@ -283,6 +286,15 @@ export const PreHirePortalPage = () => {
               <dd>{formatDate(onboarding.startDate)}</dd>
             </div>
             <div>
+              <dt>Engagement</dt>
+              <dd>
+                {basisLabels[onboarding.employmentBasis]}
+                {onboarding.partTimeStartDate
+                  ? ` · ${formatDate(onboarding.partTimeStartDate)} to ${formatDate(onboarding.partTimeEndDate ?? onboarding.partTimeStartDate)}`
+                  : ''}
+              </dd>
+            </div>
+            <div>
               <dt>Monthly salary</dt>
               <dd className="prehire-number">{monthlyPay(onboarding)}</dd>
             </div>
@@ -308,6 +320,14 @@ export const PreHirePortalPage = () => {
               <IconExternalLink aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
             </a>
           ) : null}
+          {expired ? (
+            <p className="auth-error" role="alert">
+              This offer expired on {formatDate(onboarding.offerValidUntil)}. Email{' '}
+              <a href="mailto:hr@tethrhq.com">hr@tethrhq.com</a> if you would still like to accept it.
+            </p>
+          ) : (
+            <p className="prehire-copy">Please answer by {formatDate(onboarding.offerValidUntil)}.</p>
+          )}
           <SignatureField
             expectedName={onboarding.candidateName}
             id="offer-signature"
@@ -317,7 +337,7 @@ export const PreHirePortalPage = () => {
           <div className="prehire-actions">
             <button
               className="button button-primary"
-              disabled={responding}
+              disabled={responding || expired}
               type="button"
               onClick={() => void onRespond(true)}
             >
@@ -326,7 +346,7 @@ export const PreHirePortalPage = () => {
             </button>
             <button
               className="button button-secondary"
-              disabled={responding}
+              disabled={responding || expired}
               type="button"
               onClick={() => void onRespond(false)}
             >

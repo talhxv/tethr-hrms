@@ -1,4 +1,4 @@
-import { formatMoney, type OnboardingAutomationStep } from '@hrms/shared';
+import { formatMoney, type EmploymentBasis, type OnboardingAutomationStep } from '@hrms/shared';
 
 export type PreHireOnboarding = {
   readonly id: string;
@@ -17,17 +17,30 @@ export type PreHireOnboarding = {
   readonly formSubmittedAt: string | null;
   readonly contractSignedAt: string | null;
   readonly activatedAt: string | null;
+  readonly offerValidUntil: string;
+  readonly employmentBasis: EmploymentBasis;
+  readonly partTimeStartDate: string | null;
+  readonly partTimeEndDate: string | null;
   readonly offerLetterUrl: string | null;
   readonly contractUrl: string | null;
   readonly ndaUrl: string | null;
 };
 
 export const stepLabels: Record<OnboardingAutomationStep, string> = {
-  offerLetter: 'Draft offer letter',
-  offerEmail: 'Email offer & invite',
-  contract: 'Draft contract & NDA',
+  offer: 'Send offer letter & invite',
+  contract: 'Send contract & NDA',
   salaryLetter: 'Salary account letter',
 };
+
+export const basisLabels: Record<EmploymentBasis, string> = {
+  fullTime: 'Full-time',
+  partTime: 'Part-time',
+  intern: 'Internship',
+};
+
+// An unanswered offer past its "valid until".
+export const offerExpired = (onboarding: Pick<PreHireOnboarding, 'status' | 'offerValidUntil'>): boolean =>
+  onboarding.status === 'invited' && new Date(onboarding.offerValidUntil).getTime() <= Date.now();
 
 export const monthlyPay = (onboarding: Pick<PreHireOnboarding, 'monthlySalary' | 'salaryCurrency'>): string =>
   formatMoney(onboarding.monthlySalary, onboarding.salaryCurrency);

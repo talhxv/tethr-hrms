@@ -1,4 +1,10 @@
-import type { EmployeeId, OnboardingCaseStatus, OrganizationId, UserId } from '@hrms/shared';
+import type {
+  EmployeeId,
+  EmploymentBasis,
+  OnboardingCaseStatus,
+  OrganizationId,
+  UserId,
+} from '@hrms/shared';
 import { Column, Entity, Index } from 'typeorm';
 
 import { TenantScopedEntity } from '../../../core/database/entities/tenant-scoped.entity';
@@ -61,12 +67,23 @@ export class OnboardingCase extends TenantScopedEntity {
   @Column({ type: 'int', nullable: true })
   noticePeriodDays!: number | null;
 
+  @Column({ type: 'varchar', length: 16, default: 'fullTime' })
+  employmentBasis!: EmploymentBasis;
+
+  @Column({ type: 'date', nullable: true })
+  partTimeStartDate!: string | null;
+
+  @Column({ type: 'date', nullable: true })
+  partTimeEndDate!: string | null;
+
   // --- Progress ---
   @Column({ type: 'varchar', length: 16, default: 'invited' })
   status!: OnboardingCaseStatus;
 
-  // The current invite link's nonce and expiry; minting a new link replaces
-  // both, so only the latest link works. An invite nobody opens dies with it.
+  // The current invite link's nonce, and how long the offer stands: the
+  // invite link and the offer both expire at inviteExpiresAt (the letter's
+  // "valid until"). An unanswered offer dies with it; HR can extend it, which
+  // also retires the previous link.
   @Column({ type: 'varchar', length: 64 })
   inviteNonce!: string;
 

@@ -60,6 +60,20 @@ export class PreHireOnboardingView {
   @Field(() => String, { nullable: true })
   activatedAt!: string | null;
 
+  // Until when the offer stands (the letter's "valid until").
+  @Field()
+  offerValidUntil!: string;
+
+  // One of EMPLOYMENT_BASES (@hrms/shared).
+  @Field()
+  employmentBasis!: string;
+
+  @Field(() => String, { nullable: true })
+  partTimeStartDate!: string | null;
+
+  @Field(() => String, { nullable: true })
+  partTimeEndDate!: string | null;
+
   @Field(() => String, { nullable: true })
   offerLetterUrl!: string | null;
 
@@ -107,6 +121,10 @@ export class OnboardingCaseView extends PreHireOnboardingView {
 
   @Field(() => ID, { nullable: true })
   employeeId!: string | null;
+
+  // The Employee ID the letters print (null until the record exists).
+  @Field(() => String, { nullable: true })
+  employeeNumber!: string | null;
 
   @Field(() => ID, { nullable: true })
   formSubmissionId!: string | null;
@@ -169,13 +187,14 @@ export class PreHireInviteView {
   alreadySetUp!: boolean;
 }
 
-@ObjectType('InviteLink')
-export class InviteLinkView {
+@ObjectType('ExtendedPreHireOffer')
+export class ExtendedOfferView {
   @Field()
-  url!: string;
+  validUntil!: string;
 
-  @Field()
-  expiresAt!: string;
+  // A fresh invite link, while they have not set up their login yet.
+  @Field(() => String, { nullable: true })
+  inviteUrl!: string | null;
 }
 
 @ObjectType('PreHireFormLink')
@@ -231,6 +250,10 @@ export const toPreHireView = (onboarding: OnboardingCase): PreHireOnboardingView
     formSubmittedAt: iso(onboarding.formSubmittedAt),
     contractSignedAt: iso(onboarding.contractSignedAt),
     activatedAt: iso(onboarding.activatedAt),
+    offerValidUntil: onboarding.inviteExpiresAt.toISOString(),
+    employmentBasis: onboarding.employmentBasis,
+    partTimeStartDate: onboarding.partTimeStartDate,
+    partTimeEndDate: onboarding.partTimeEndDate,
     offerLetterUrl: onboarding.offerLetterUrl,
     contractUrl: onboarding.contractUrl,
     ndaUrl: onboarding.ndaUrl,
@@ -254,6 +277,7 @@ export const toCaseView = (view: HrOnboardingView): OnboardingCaseView => {
     offerId: onboarding.offerId,
     personalEmail: onboarding.personalEmail,
     employeeId: onboarding.employeeId,
+    employeeNumber: view.employeeNumber,
     formSubmissionId: onboarding.formSubmissionId,
     firstSignedInAt: iso(onboarding.firstSignedInAt),
     inviteExpiresAt: onboarding.inviteExpiresAt.toISOString(),

@@ -26,7 +26,7 @@ export class PreHireInviteService {
   }
 
   newExpiry(): Date {
-    const days = this.config.get('PRE_HIRE_INVITE_TTL_DAYS');
+    const days = this.config.get('PRE_HIRE_OFFER_VALID_DAYS');
     return new Date(Date.now() + days * 24 * 60 * 60 * 1000);
   }
 

@@ -1,4 +1,4 @@
-import { addIsoDays, toId, type ApplicationId, type EmployeeId, type HiringRequestId, type OrganizationId, type PositionId, type UserId } from '@hrms/shared';
+import { addIsoDays, toId, type ApplicationId, type EmploymentBasis, type EmployeeId, type HiringRequestId, type OrganizationId, type PositionId, type UserId } from '@hrms/shared';
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, type EntityManager, type FindOptionsWhere } from 'typeorm';
@@ -28,6 +28,9 @@ export type CreateOfferData = {
   readonly startDate: string;
   readonly probationDays?: number | null;
   readonly noticePeriodDays?: number | null;
+  readonly employmentBasis?: EmploymentBasis | null;
+  readonly partTimeStartDate?: string | null;
+  readonly partTimeEndDate?: string | null;
   readonly extras?: readonly { readonly label: string; readonly value: string }[];
   readonly notes?: string | null;
 };
@@ -82,6 +85,9 @@ export class OfferService {
         startDate: input.startDate,
         probationDays: input.probationDays ?? null,
         noticePeriodDays: input.noticePeriodDays ?? null,
+        employmentBasis: input.employmentBasis ?? 'fullTime',
+        partTimeStartDate: input.employmentBasis === 'partTime' ? (input.partTimeStartDate ?? null) : null,
+        partTimeEndDate: input.employmentBasis === 'partTime' ? (input.partTimeEndDate ?? null) : null,
         extras: [...(input.extras ?? [])],
         status: 'draft',
         sentAt: null,
@@ -460,7 +466,7 @@ export class OfferService {
                   ? addIsoDays(offer.startDate, offer.probationDays)
                   : undefined,
               noticePeriodDays: offer.noticePeriodDays,
-              workerType: 'permanent',
+              workerType: offer.employmentBasis === 'intern' ? 'intern' : 'permanent',
             },
             inner,
           ),

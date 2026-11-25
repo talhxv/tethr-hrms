@@ -10,6 +10,7 @@ import type { DomainEventPublisher } from '../../core/events/domain-event-publis
 import type { PlatformScopeService } from '../../core/tenancy/platform-scope.service';
 import type { TenantContextService } from '../../core/tenancy/tenant-context.service';
 import type { TenantScopedRepository } from '../../core/tenancy/tenant-scoped.repository';
+import type { EmployeeDirectoryService, EmployeeService } from '../employee';
 import type { FormsService } from '../forms/forms.service';
 import type { OrganizationService } from '../organization/organization.service';
 import type { OfferService } from '../recruitment/offer.service';
@@ -120,6 +121,8 @@ const build = (current: OnboardingCase | null) => {
     offers,
     {} as OrganizationService,
     {} as FormsService,
+    {} as EmployeeService,
+    { getById: jest.fn().mockResolvedValue({ employeeNumber: 'TTR-045' }) } as unknown as EmployeeDirectoryService,
     {} as PreHireInviteService,
     {} as OnboardingAutomationService,
   );
@@ -195,6 +198,18 @@ describe('PreHireOnboardingService', () => {
       deactivationReason: 'No-show',
     });
     expect(disableUser).toHaveBeenCalledWith(CANDIDATE);
+  });
+
+  it('refuses an answer after the offer has expired', async () => {
+    const { service } = build(baseCase({ inviteExpiresAt: new Date(Date.now() - 1000) }));
+    await expect(service.respond(true, 'Alex Morgan')).rejects.toThrow('This offer has expired');
+  });
+
+  it('only runs the contract once the form is in and the Employee ID is set', async () => {
+    const noForm = build(baseCase({ status: 'accepted', employeeId: 'employee-1' as never }));
+    await expect(noForm.service.runStep('offer-1', 'contract')).rejects.toThrow('needs their onboarding form');
+    const offerAgain = build(baseCase({ status: 'accepted' }));
+    await expect(offerAgain.service.runStep('offer-1', 'offer')).rejects.toThrow('already been answered');
   });
 
   it('honours only the latest, unexpired invite link', async () => {

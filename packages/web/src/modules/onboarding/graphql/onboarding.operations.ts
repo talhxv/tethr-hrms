@@ -17,6 +17,10 @@ const PRE_HIRE_FIELDS = `
   formSubmittedAt
   contractSignedAt
   activatedAt
+  offerValidUntil
+  employmentBasis
+  partTimeStartDate
+  partTimeEndDate
   offerLetterUrl
   contractUrl
   ndaUrl
@@ -66,6 +70,7 @@ export const ONBOARDING_FOR_OFFER_QUERY = gql`
       offerId
       personalEmail
       employeeId
+      employeeNumber
       formSubmissionId
       firstSignedInAt
       inviteExpiresAt
@@ -107,12 +112,18 @@ export const SET_ONBOARDING_DOCUMENT_MUTATION = gql`
   }
 `;
 
-export const REISSUE_PRE_HIRE_INVITE_MUTATION = gql`
-  mutation ReissuePreHireInvite($offerId: ID!) {
-    reissuePreHireInvite(offerId: $offerId) {
-      url
-      expiresAt
+export const EXTEND_PRE_HIRE_OFFER_MUTATION = gql`
+  mutation ExtendPreHireOffer($offerId: ID!) {
+    extendPreHireOffer(offerId: $offerId) {
+      validUntil
+      inviteUrl
     }
+  }
+`;
+
+export const SET_ONBOARDING_EMPLOYEE_NUMBER_MUTATION = gql`
+  mutation SetOnboardingEmployeeNumber($input: SetOnboardingEmployeeNumberInput!) {
+    setOnboardingEmployeeNumber(input: $input)
   }
 `;
 

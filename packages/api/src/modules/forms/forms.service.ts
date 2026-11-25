@@ -140,6 +140,23 @@ const EMPLOYEE_INTAKE_FORM_FIELDS: readonly CreateFormFieldData[] = [
   { fieldKey: 'emergencyContactPhoneNumber', label: 'Emergency contact phone number', type: 'phone', required: true, step: 3 },
   { fieldKey: 'bankName', label: 'Bank name', type: 'text', required: true, step: 3 },
   { fieldKey: 'bankAccountNumber', label: 'Bank account number', type: 'text', required: true, step: 3 },
+  // The salary account opening letter (Bank Al Habib) needs these.
+  {
+    fieldKey: 'hasBankAlHabibAccount',
+    label: 'Do you have a Bank Al Habib account?',
+    type: 'select',
+    options: ['Yes', 'No'],
+    required: true,
+    step: 3,
+  },
+  {
+    fieldKey: 'bankBranchAddress',
+    label: 'Bank Al Habib branch address',
+    type: 'text',
+    helpText: 'The branch where you hold, or will open, your salary account.',
+    step: 3,
+  },
+  { fieldKey: 'bankBranchCode', label: 'Bank Al Habib branch code', type: 'text', step: 3 },
   // Step 4 — documents and start.
   { fieldKey: 'curriculumVitae', label: 'Curriculum vitae (CV)', type: 'file', step: 4 },
   { fieldKey: 'idDocument', label: 'ID document', type: 'file', step: 4 },
@@ -384,7 +401,9 @@ export class FormsService {
   async ensureEmployeeIntakeForm(): Promise<PublicForm> {
     const existing = await this.forms.findOne({ where: { slug: 'employee-intake' } });
     if (existing) {
-      const fields = await this.getFields(toId<FormId>(existing.id));
+      const formId = toId<FormId>(existing.id);
+      await this.backfillMissingIntakeFields(formId, await this.getFields(formId));
+      const fields = await this.getFields(formId);
       await this.backfillFieldSteps(fields);
       return { form: existing, fields };
     }
@@ -395,6 +414,30 @@ export class FormsService {
       status: 'published',
       fields: EMPLOYEE_INTAKE_FORM_FIELDS,
     });
+  }
+
+  // Fields added to the intake template after a workspace's form was created
+  // (e.g. the bank-branch questions) are appended to that form, in template
+  // order, so every workspace asks the same questions.
+  private async backfillMissingIntakeFields(formId: FormId, fields: FormField[]): Promise<void> {
+    const present = new Set(fields.map((field) => field.fieldKey));
+    for (const [index, template] of EMPLOYEE_INTAKE_FORM_FIELDS.entries()) {
+      if (present.has(template.fieldKey)) continue;
+      await this.fields.save(
+        this.fields.create({
+          formId,
+          fieldKey: template.fieldKey,
+          label: template.label,
+          type: template.type,
+          required: template.required ?? false,
+          options: [...(template.options ?? [])],
+          sortOrder: index,
+          mapsTo: template.mapsTo ?? null,
+          helpText: template.helpText ?? null,
+          step: template.step ?? null,
+        }),
+      );
+    }
   }
 
   private async backfillFieldSteps(fields: FormField[]): Promise<void> {

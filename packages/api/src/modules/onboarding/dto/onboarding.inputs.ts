@@ -40,6 +40,19 @@ export class SetOnboardingDocumentInput {
 }
 
 @InputType()
+export class SetOnboardingEmployeeNumberInput {
+  @Field(() => ID)
+  @IsUUID()
+  offerId!: string;
+
+  @Field()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(32)
+  employeeNumber!: string;
+}
+
+@InputType()
 export class DeactivateOnboardingInput {
   @Field(() => ID)
   @IsUUID()

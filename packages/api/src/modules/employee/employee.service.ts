@@ -212,6 +212,50 @@ export class EmployeeService {
     return employee;
   }
 
+  // The Employee ID printed on letters (e.g. TTR-045). Unique per workspace;
+  // set by HR during onboarding when the generated number is a placeholder.
+  async changeEmployeeNumber(
+    id: string,
+    employeeNumber: string,
+    updatedByUserId: UserId | null,
+  ): Promise<Employee> {
+    const next = employeeNumber.trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9-_/]{0,31}$/.test(next)) {
+      throw new ValidationFailedError('Use up to 32 letters, digits, dashes or slashes for the Employee ID');
+    }
+    const organizationId = this.tenantContext.getOrganizationId();
+    const employee = await this.dataSource.transaction(async (manager) => {
+      const entity = await manager.findOne(Employee, { where: { id, organizationId } });
+      if (!entity) {
+        throw new NotFoundError('Employee not found', { id });
+      }
+      if (entity.employeeNumber === next) return entity;
+      const taken = await manager.findOne(Employee, { where: { organizationId, employeeNumber: next } });
+      if (taken) {
+        throw new ConflictError(`Employee ID ${next} is already used in this workspace`);
+      }
+      const before = entity.employeeNumber;
+      entity.employeeNumber = next;
+      const saved = await manager.save(entity);
+      await this.publisher.publishWithin(manager, {
+        name: 'employee.updated',
+        payload: { employeeId: toId<EmployeeId>(saved.id), changedFields: ['employeeNumber'] },
+      });
+      await this.audit.record(
+        {
+          action: 'changeEmployeeNumber',
+          resourceType: 'employee',
+          resourceId: saved.id,
+          before: { employeeNumber: before },
+          after: { employeeNumber: next, updatedByUserId },
+        },
+        manager,
+      );
+      return saved;
+    });
+    return employee;
+  }
+
   async terminate(id: string, effectiveDate: IsoDate, reason: string): Promise<Employee> {
     return this.separate({
       employeeId: toId<EmployeeId>(id),

@@ -16,11 +16,12 @@ import {
   RespondToOfferInput,
   RunOnboardingStepInput,
   SetOnboardingDocumentInput,
+  SetOnboardingEmployeeNumberInput,
   SignContractInput,
   UpdateOnboardingAutomationSettingsInput,
 } from './dto/onboarding.inputs';
 import {
-  InviteLinkView,
+  ExtendedOfferView,
   OnboardingAutomationRunView,
   OnboardingAutomationSettingsView,
   OnboardingCaseView,
@@ -79,12 +80,19 @@ export class OnboardingResolver {
     return true;
   }
 
-  @Mutation(() => InviteLinkView)
+  @Mutation(() => ExtendedOfferView)
   @UseGuards(PermissionsGuard)
   @RequirePermissions(PERMISSIONS.candidateManage)
-  async reissuePreHireInvite(@Args('offerId', { type: () => ID }) offerId: string): Promise<InviteLinkView> {
-    const link = await this.onboarding.reissueInvite(offerId);
-    return { url: link.url, expiresAt: link.expiresAt.toISOString() };
+  async extendPreHireOffer(@Args('offerId', { type: () => ID }) offerId: string): Promise<ExtendedOfferView> {
+    const { invite, validUntil } = await this.onboarding.extendOffer(offerId);
+    return { validUntil: validUntil.toISOString(), inviteUrl: invite?.url ?? null };
+  }
+
+  @Mutation(() => String)
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions(PERMISSIONS.candidateManage)
+  async setOnboardingEmployeeNumber(@Args('input') input: SetOnboardingEmployeeNumberInput): Promise<string> {
+    return this.onboarding.setEmployeeNumber(input.offerId, input.employeeNumber);
   }
 
   @Mutation(() => Boolean)

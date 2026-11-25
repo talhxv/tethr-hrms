@@ -1,61 +1,57 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-import type { OnboardingAutomationStep } from '@hrms/shared';
+import type { EmploymentBasis, OnboardingAutomationStep } from '@hrms/shared';
 import { z } from 'zod';
 
 // The wire contract between the HRMS and the onboarding workflow (n8n). Pure
 // functions only, so the shape the workflow depends on is pinned by unit tests
 // and documented in docs/onboarding-automation.md. Bump PAYLOAD_VERSION on any
 // breaking change to the outgoing body.
-export const PAYLOAD_VERSION = 2;
+//
+// Besides its own clean fields, every payload carries two compatibility blocks
+// so the existing workflow keeps working with few node changes:
+//   - `data.properties` is shaped exactly like the Notion page the workflow
+//     used to receive (n8n exposes it as `$json.body.data.properties…`), with
+//     `Status` set to the "… - Review" value its Switch already routes on;
+//   - `form` carries the answers under the same column names as the Google
+//     Sheet ("Tethr Employee Record Form (Responses)") it used to look up.
+export const PAYLOAD_VERSION = 3;
 export const SIGNATURE_HEADER = 'x-hrms-signature';
 export const DELIVERY_HEADER = 'x-hrms-delivery';
 export const CALLBACK_PATH = '/automations/onboarding/callback';
 
 export const STEP_LABELS: Readonly<Record<OnboardingAutomationStep, string>> = {
-  offerLetter: 'Draft offer letter',
-  offerEmail: 'Email offer and portal invite',
-  contract: 'Draft contract and NDA',
+  offer: 'Offer letter and portal invite',
+  contract: 'Contract and NDA',
   salaryLetter: 'Salary account letter',
 };
 
-export type OnboardingAutomationPayload = {
-  readonly version: number;
-  readonly event: 'onboarding.step.requested';
-  readonly runId: string;
-  readonly step: OnboardingAutomationStep;
-  readonly stepLabel: string;
-  readonly requestedAt: string;
-  readonly requestedByUserId: string | null;
-  readonly employer: { readonly organizationId: string; readonly name: string };
-  readonly candidate: {
-    readonly fullName: string;
-    readonly firstName: string;
-    readonly lastName: string;
-    readonly personalEmail: string;
-  };
-  readonly offer: {
-    readonly jobTitle: string;
-    readonly currency: string;
-    readonly annualSalary: number;
-    readonly monthlySalary: number;
-    readonly startDate: string;
-    readonly probationDays: number | null;
-    readonly noticePeriodDays: number | null;
-    readonly acceptedAt: string | null;
-  };
-  // Only on the offerEmail step: the link the email carries. It opens the
-  // pre-hire portal, where the candidate chooses a password.
-  readonly portal: { readonly inviteUrl: string | null; readonly inviteExpiresAt: string | null };
-  readonly documents: {
-    readonly offerLetterUrl: string | null;
-    readonly contractUrl: string | null;
-    readonly ndaUrl: string | null;
-    readonly salaryLetterUrl: string | null;
-    readonly documentsFolderUrl: string | null;
-  };
-  readonly employee: { readonly id: string; readonly employeeNumber: string } | null;
-  readonly callback: { readonly url: string | null; readonly method: 'POST' };
+// The Notion Status each step stood for — what the workflow's Switch matches.
+export const NOTION_STATUS_FOR_STEP: Readonly<Record<OnboardingAutomationStep, string>> = {
+  offer: 'Offer Letter - Review',
+  contract: 'Contract Letter - Review',
+  salaryLetter: 'Salary Letter - Review',
+};
+
+export const NOTION_EMPLOYMENT_TYPE: Readonly<Record<EmploymentBasis, string>> = {
+  fullTime: 'Full-Time',
+  partTime: 'Part-Time',
+  intern: 'Intern',
+};
+
+// The intake-form answers the letters need, by the HRMS form's field keys.
+export type IntakeAnswers = {
+  readonly nationalId?: string;
+  readonly addressLine1?: string;
+  readonly city?: string;
+  readonly postalCode?: string;
+  readonly country?: string;
+  readonly phoneNumber?: string;
+  readonly bankName?: string;
+  readonly bankAccountNumber?: string;
+  readonly hasBankAlHabibAccount?: string;
+  readonly bankBranchAddress?: string;
+  readonly bankBranchCode?: string;
 };
 
 export type PayloadSource = {
@@ -74,6 +70,10 @@ export type PayloadSource = {
     readonly startDate: string;
     readonly probationDays: number | null;
     readonly noticePeriodDays: number | null;
+    readonly employmentBasis: EmploymentBasis;
+    readonly partTimeStartDate: string | null;
+    readonly partTimeEndDate: string | null;
+    readonly inviteExpiresAt: Date;
     readonly respondedAt: Date | null;
     readonly status: string;
     readonly offerLetterUrl: string | null;
@@ -83,6 +83,7 @@ export type PayloadSource = {
     readonly documentsFolderUrl: string | null;
   };
   readonly employee: { readonly id: string; readonly employeeNumber: string } | null;
+  readonly answers: IntakeAnswers | null;
   readonly invite: { readonly url: string; readonly expiresAt: Date } | null;
   readonly publicApiUrl: string | null;
 };
@@ -97,13 +98,42 @@ export const splitName = (fullName: string): { firstName: string; lastName: stri
     : { firstName: trimmed.slice(0, lastSpace), lastName: trimmed.slice(lastSpace + 1) };
 };
 
-export const buildPayload = (source: PayloadSource): OnboardingAutomationPayload => {
-  const { onboarding } = source;
+// "December 15, 2026" — the format the letters print (Luxon's 'MMMM d, yyyy').
+export const letterDate = (value: Date | string): string => {
+  const date = typeof value === 'string' ? new Date(`${value}T00:00:00Z`) : value;
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(date);
+};
+
+const notionText = (value: string | null): { plain_text: string; text: { content: string } }[] =>
+  value ? [{ plain_text: value, text: { content: value } }] : [];
+
+const joinAddress = (answers: IntakeAnswers | null): string | null => {
+  if (!answers) return null;
+  const parts = [answers.addressLine1, answers.city, answers.postalCode, answers.country]
+    .map((part) => part?.trim())
+    .filter((part): part is string => Boolean(part));
+  return parts.length > 0 ? parts.join(', ') : null;
+};
+
+export const buildPayload = (source: PayloadSource) => {
+  const { onboarding, answers } = source;
   const annual = Number(onboarding.annualSalary);
   const annualSalary = Number.isFinite(annual) ? roundMoney(annual) : 0;
+  const monthlySalary = roundMoney(annualSalary / 12);
+  const currency = onboarding.salaryCurrency.toUpperCase();
+  const names = splitName(onboarding.candidateName);
+  const employeeNumber = source.employee?.employeeNumber ?? null;
+  const address = joinAddress(answers);
+  const hasBankAlHabib = answers?.hasBankAlHabibAccount ?? null;
+
   return {
     version: PAYLOAD_VERSION,
-    event: 'onboarding.step.requested',
+    event: 'onboarding.step.requested' as const,
     runId: source.runId,
     step: source.step,
     stepLabel: STEP_LABELS[source.step],
@@ -112,22 +142,48 @@ export const buildPayload = (source: PayloadSource): OnboardingAutomationPayload
     employer: { organizationId: source.employerOrganizationId, name: onboarding.employerName },
     candidate: {
       fullName: onboarding.candidateName,
-      ...splitName(onboarding.candidateName),
+      ...names,
       personalEmail: onboarding.personalEmail,
+      phone: answers?.phoneNumber ?? null,
     },
     offer: {
       jobTitle: onboarding.jobTitle,
-      currency: onboarding.salaryCurrency,
+      employmentBasis: onboarding.employmentBasis,
+      employmentType: NOTION_EMPLOYMENT_TYPE[onboarding.employmentBasis],
+      partTimeStartDate: onboarding.partTimeStartDate,
+      partTimeEndDate: onboarding.partTimeEndDate,
+      currency,
       annualSalary,
-      monthlySalary: roundMoney(annualSalary / 12),
+      monthlySalary,
       startDate: onboarding.startDate,
       probationDays: onboarding.probationDays,
       noticePeriodDays: onboarding.noticePeriodDays,
+      validUntil: onboarding.inviteExpiresAt.toISOString(),
+      // What the letter prints for "valid till" (the workflow's validTILL).
+      validTill: letterDate(onboarding.inviteExpiresAt),
       acceptedAt:
         onboarding.respondedAt && onboarding.status !== 'declined'
           ? onboarding.respondedAt.toISOString()
           : null,
     },
+    employee: source.employee,
+    // The onboarding-form answers the contract and bank letter need. Null until
+    // the candidate has sent the form.
+    personal: answers
+      ? {
+          nationalId: answers.nationalId ?? null,
+          address,
+          city: answers.city ?? null,
+          bankName: answers.bankName ?? null,
+          bankAccountNumber: answers.bankAccountNumber ?? null,
+          hasBankAlHabibAccount: hasBankAlHabib,
+          bankBranchAddress: answers.bankBranchAddress ?? null,
+          bankBranchCode: answers.bankBranchCode ?? null,
+        }
+      : null,
+    // Only on the offer step: the link the email carries. It opens the
+    // pre-hire portal, where the candidate chooses a password. Treat it like
+    // a password — email it, never log it.
     portal: {
       inviteUrl: source.invite?.url ?? null,
       inviteExpiresAt: source.invite?.expiresAt.toISOString() ?? null,
@@ -139,13 +195,52 @@ export const buildPayload = (source: PayloadSource): OnboardingAutomationPayload
       salaryLetterUrl: onboarding.salaryLetterUrl,
       documentsFolderUrl: onboarding.documentsFolderUrl,
     },
-    employee: source.employee,
     callback: {
       url: source.publicApiUrl ? `${source.publicApiUrl}${CALLBACK_PATH}` : null,
-      method: 'POST',
+      method: 'POST' as const,
     },
+
+    // ---- Compatibility: the Notion page the workflow used to receive ----
+    data: {
+      id: source.runId,
+      properties: {
+        Status: { select: { name: NOTION_STATUS_FOR_STEP[source.step] } },
+        'Full Name': { title: notionText(onboarding.candidateName) },
+        'Role / Title': { rich_text: notionText(onboarding.jobTitle) },
+        'Personal Email': { email: onboarding.personalEmail },
+        'Salary (USD)': { number: currency === 'USD' ? monthlySalary : null },
+        'Salary (PKR)': { number: currency === 'PKR' ? monthlySalary : null },
+        'Employment Type': { select: { name: NOTION_EMPLOYMENT_TYPE[onboarding.employmentBasis] } },
+        // The workflow switched on the Notion page id of the client; here it is
+        // the employer workspace's id, with its name alongside.
+        Client: { relation: [{ id: source.employerOrganizationId, name: onboarding.employerName }] },
+        'Alt-ID': { rich_text: notionText(employeeNumber) },
+        'Part Time Start Date': {
+          date: onboarding.partTimeStartDate ? { start: onboarding.partTimeStartDate } : null,
+        },
+        'Part Time End Date': {
+          date: onboarding.partTimeEndDate ? { start: onboarding.partTimeEndDate } : null,
+        },
+        'Docs Drive': { url: onboarding.documentsFolderUrl },
+      },
+    },
+
+    // ---- Compatibility: the Google Sheet row the workflow used to look up ----
+    form: answers
+      ? {
+          'Employee ID': employeeNumber,
+          'CNIC (Format: XXXXX-XXXXXXX-X)': answers.nationalId ?? null,
+          'Complete Home Address': address,
+          City: answers.city ?? null,
+          'Branch Address': answers.bankBranchAddress ?? null,
+          'Branch Code': answers.bankBranchCode ?? null,
+          'Do you have a Bank Al Habib account?': hasBankAlHabib,
+        }
+      : null,
   };
 };
+
+export type OnboardingAutomationPayload = ReturnType<typeof buildPayload>;
 
 // HMAC-SHA256 over the exact request body, hex encoded, GitHub-style prefix.
 export const signBody = (secret: string, body: string): string =>
@@ -178,7 +273,9 @@ const callbackSchema = z.object({
   documentUrl: optionalUrl.optional(),
   // The contract step can return the NDA alongside the contract.
   ndaUrl: optionalUrl.optional(),
+  // The person's Drive folder (the workflow's `folderUrl`).
   documentsFolderUrl: optionalUrl.optional(),
+  folderUrl: optionalUrl.optional(),
 });
 
 export type OnboardingAutomationCallback = {
@@ -208,7 +305,7 @@ export const parseCallback = (body: unknown): ParsedCallback => {
       message: parsed.data.message?.trim() || null,
       documentUrl: parsed.data.documentUrl ?? null,
       ndaUrl: parsed.data.ndaUrl ?? null,
-      documentsFolderUrl: parsed.data.documentsFolderUrl ?? null,
+      documentsFolderUrl: parsed.data.documentsFolderUrl ?? parsed.data.folderUrl ?? null,
     },
   };
 };

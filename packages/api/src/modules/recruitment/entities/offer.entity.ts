@@ -1,4 +1,4 @@
-import type { OfferStatus } from '@hrms/shared';
+import type { EmploymentBasis, OfferStatus } from '@hrms/shared';
 import { Column, Entity, Index } from 'typeorm';
 
 import { TenantScopedEntity } from '../../../core/database/entities/tenant-scoped.entity';
@@ -26,6 +26,17 @@ export class Offer extends TenantScopedEntity {
 
   @Column({ type: 'int', nullable: true })
   noticePeriodDays!: number | null;
+
+  // Full-time, part-time or intern: picks the letter templates downstream.
+  @Column({ type: 'varchar', length: 16, default: 'fullTime' })
+  employmentBasis!: EmploymentBasis;
+
+  // A part-time engagement's window, printed on its letters.
+  @Column({ type: 'date', nullable: true })
+  partTimeStartDate!: string | null;
+
+  @Column({ type: 'date', nullable: true })
+  partTimeEndDate!: string | null;
 
   @Column({ type: 'jsonb', default: () => "'[]'" })
   extras!: { readonly label: string; readonly value: string }[];

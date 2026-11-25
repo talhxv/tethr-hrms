@@ -25,6 +25,7 @@ import { DomainEventPublisher } from '../../core/events/domain-event-publisher.s
 import { PlatformScopeService } from '../../core/tenancy/platform-scope.service';
 import { TenantContextService } from '../../core/tenancy/tenant-context.service';
 import { TenantScopedRepository } from '../../core/tenancy/tenant-scoped.repository';
+import { EmployeeDirectoryService, EmployeeService } from '../employee';
 import { FormsService } from '../forms/forms.service';
 import { OrganizationService } from '../organization/organization.service';
 import { OfferService } from '../recruitment/offer.service';
@@ -39,6 +40,7 @@ export type DocumentKind = 'offerLetter' | 'contract' | 'nda' | 'salaryLetter' |
 
 export type HrOnboardingView = {
   readonly onboarding: OnboardingCase;
+  readonly employeeNumber: string | null;
   readonly runs: readonly OnboardingAutomationRun[];
   readonly invite: InviteLink | null;
   readonly automationReady: boolean;
@@ -82,6 +84,8 @@ export class PreHireOnboardingService {
     private readonly offers: OfferService,
     private readonly organizations: OrganizationService,
     private readonly forms: FormsService,
+    private readonly employees: EmployeeService,
+    private readonly directory: EmployeeDirectoryService,
     private readonly invites: PreHireInviteService,
     private readonly automation: OnboardingAutomationService,
   ) {}
@@ -130,6 +134,9 @@ export class PreHireOnboardingService {
             startDate: offer.startDate,
             probationDays: offer.probationDays,
             noticePeriodDays: offer.noticePeriodDays,
+            employmentBasis: offer.employmentBasis,
+            partTimeStartDate: offer.partTimeStartDate,
+            partTimeEndDate: offer.partTimeEndDate,
             status: 'invited',
             inviteNonce: this.invites.newNonce(),
             inviteExpiresAt: this.invites.newExpiry(),
@@ -141,10 +148,11 @@ export class PreHireOnboardingService {
           resourceId: created.id,
           after: { offerId, userId: user.id },
         });
-        // With the workflow connected, hr@ emails the offer and the portal
-        // invite straight away; otherwise HR copies the invite link by hand.
+        // With the workflow connected it generates the offer letter and hr@
+        // emails it with the portal invite straight away; otherwise HR copies
+        // the invite link by hand.
         if (await this.automation.isReadyFor(hiringOrganizationId)) {
-          await this.automation.requestRun(created, 'offerEmail', sentByUserId);
+          await this.automation.requestRun(created, 'offer', sentByUserId);
         }
         return created;
       },
@@ -162,8 +170,12 @@ export class PreHireOnboardingService {
       async () => {
         const onboarding = await this.findByOffer(offerId);
         if (!onboarding) return null;
+        const employee = onboarding.employeeId
+          ? await this.directory.getById(toId<EmployeeId>(onboarding.employeeId))
+          : null;
         return {
           onboarding,
+          employeeNumber: employee?.employeeNumber ?? null,
           runs: await this.automation.listRuns(onboarding.id),
           invite:
             onboarding.status === 'invited' && !onboarding.firstSignedInAt
@@ -178,9 +190,7 @@ export class PreHireOnboardingService {
   async runStep(offerId: string, step: OnboardingAutomationStep): Promise<OnboardingAutomationRun> {
     const userId = this.requireUserId();
     return this.inEmployer(offerId, 'run an onboarding step', async (onboarding) => {
-      if (step === 'offerEmail' && onboarding.status === 'invited' && !this.invites.linkFor(onboarding)) {
-        throw new ValidationFailedError('The portal invite has expired. Send a new invite first.');
-      }
+      await this.assertStepReady(onboarding, step);
       return this.automation.requestRun(onboarding, step, userId);
     });
   }
@@ -204,23 +214,39 @@ export class PreHireOnboardingService {
     });
   }
 
-  // A fresh link (the old one stops working) with a fresh expiry. Also revives
-  // an invite that died unused.
-  async reissueInvite(offerId: string): Promise<InviteLink> {
-    return this.inEmployer(offerId, 'reissue a pre-hire invite', async (onboarding) => {
+  // Extend an unanswered offer by another validity window (it also revives one
+  // that ran out). While the candidate has not set up their login, the invite
+  // link is replaced too (the old one stops working) and returned.
+  async extendOffer(offerId: string): Promise<{ readonly invite: InviteLink | null; readonly validUntil: Date }> {
+    return this.inEmployer(offerId, 'extend a pre-hire offer', async (onboarding) => {
       if (onboarding.status !== 'invited') {
-        throw new ValidationFailedError('Only an offer that is still waiting for an answer can get a new invite.');
+        throw new ValidationFailedError('Only an offer that is still waiting for an answer can be extended.');
       }
-      if (onboarding.firstSignedInAt) {
-        throw new ValidationFailedError('They have already set up their login. They can sign in with it.');
-      }
-      onboarding.inviteNonce = this.invites.newNonce();
+      if (!onboarding.firstSignedInAt) onboarding.inviteNonce = this.invites.newNonce();
       onboarding.inviteExpiresAt = this.invites.newExpiry();
       const saved = await this.cases.save(onboarding);
-      await this.audit.record({ action: 'reissueInvite', resourceType: 'onboarding_case', resourceId: saved.id });
-      const link = this.invites.linkFor(saved);
-      if (!link) throw new ValidationFailedError('This onboarding has no login to invite.');
-      return link;
+      await this.audit.record({
+        action: 'extendOffer',
+        resourceType: 'onboarding_case',
+        resourceId: saved.id,
+        after: { validUntil: saved.inviteExpiresAt.toISOString() },
+      });
+      return {
+        invite: saved.firstSignedInAt ? null : this.invites.linkFor(saved),
+        validUntil: saved.inviteExpiresAt,
+      };
+    });
+  }
+
+  // The Employee ID the contract and bank letter print (e.g. TTR-045).
+  async setEmployeeNumber(offerId: string, employeeNumber: string): Promise<string> {
+    const userId = this.requireUserId();
+    return this.inEmployer(offerId, 'set the employee ID of a hire', async (onboarding) => {
+      if (!onboarding.employeeId) {
+        throw new ValidationFailedError('The employee record is created when they accept the offer.');
+      }
+      const saved = await this.employees.changeEmployeeNumber(onboarding.employeeId, employeeNumber, userId);
+      return saved.employeeNumber;
     });
   }
 
@@ -272,6 +298,9 @@ export class PreHireOnboardingService {
     const onboarding = await this.mine();
     if (onboarding.status !== 'invited') {
       throw new ValidationFailedError('You have already answered this offer.');
+    }
+    if (onboarding.inviteExpiresAt.getTime() <= Date.now()) {
+      throw new ValidationFailedError('This offer has expired. Contact Tethr HR if you would still like to accept it.');
     }
     if (normalizeName(typedName) !== normalizeName(onboarding.candidateName)) {
       throw new ValidationFailedError(`Type your full name exactly as shown: ${onboarding.candidateName}.`);
@@ -453,6 +482,31 @@ export class PreHireOnboardingService {
   }
 
   // ======== Internals ========
+
+  // What each step needs before the workflow can do its job.
+  private async assertStepReady(onboarding: OnboardingCase, step: OnboardingAutomationStep): Promise<void> {
+    if (step === 'offer') {
+      if (onboarding.status !== 'invited') {
+        throw new ValidationFailedError('The offer has already been answered.');
+      }
+      if (onboarding.inviteExpiresAt.getTime() <= Date.now()) {
+        throw new ValidationFailedError('The offer has expired. Extend it first, then send it again.');
+      }
+      return;
+    }
+    if (onboarding.status !== 'accepted' || !onboarding.employeeId) {
+      throw new ValidationFailedError('This step runs after they accept the offer.');
+    }
+    if (!onboarding.formSubmittedAt) {
+      throw new ValidationFailedError('This step needs their onboarding form (CNIC, address, bank details).');
+    }
+    if (step === 'contract') {
+      const employee = await this.directory.getById(toId<EmployeeId>(onboarding.employeeId));
+      if (!employee || /^EMP-/i.test(employee.employeeNumber)) {
+        throw new ValidationFailedError('Set their Employee ID first: the contract prints it.');
+      }
+    }
+  }
 
   private async resolveInvite(token: string): Promise<{ onboarding: OnboardingCase; user: User }> {
     const invite = this.inviteTokens.verify(token);

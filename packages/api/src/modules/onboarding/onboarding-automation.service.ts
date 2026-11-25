@@ -18,6 +18,7 @@ import { DomainEventPublisher } from '../../core/events/domain-event-publisher.s
 import { TenantContextService } from '../../core/tenancy/tenant-context.service';
 import { TenantScopedRepository } from '../../core/tenancy/tenant-scoped.repository';
 import { EmployeeDirectoryService } from '../employee';
+import { FormsService } from '../forms/forms.service';
 
 import { OnboardingAutomationRun } from './entities/onboarding-automation-run.entity';
 import { OnboardingAutomationSettings } from './entities/onboarding-automation-settings.entity';
@@ -25,6 +26,7 @@ import { OnboardingCase } from './entities/onboarding-case.entity';
 import {
   buildPayload,
   CALLBACK_PATH,
+  type IntakeAnswers,
   type OnboardingAutomationCallback,
 } from './onboarding-automation.contract';
 import { OnboardingAutomationDispatcher } from './onboarding-automation.dispatcher';
@@ -71,6 +73,7 @@ export class OnboardingAutomationService {
     private readonly tenantContext: TenantContextService,
     private readonly config: ConfigService,
     private readonly directory: EmployeeDirectoryService,
+    private readonly forms: FormsService,
     private readonly invites: PreHireInviteService,
     private readonly dispatcher: OnboardingAutomationDispatcher,
   ) {}
@@ -181,14 +184,17 @@ export class OnboardingAutomationService {
     const employee = onboarding.employeeId
       ? await this.directory.getById(toId<EmployeeId>(onboarding.employeeId))
       : null;
+    // The offer email carries the portal invite while the candidate has not
+    // set up their login yet.
     const invite =
-      run.step === 'offerEmail' && onboarding.status === 'invited' && !onboarding.firstSignedInAt
+      run.step === 'offer' && onboarding.status === 'invited' && !onboarding.firstSignedInAt
         ? this.invites.linkFor(onboarding)
         : null;
-    if (run.step === 'offerEmail' && onboarding.status === 'invited' && !invite) {
-      await this.failRun(run, null, 'The portal invite has expired. Send a new invite first.');
+    if (run.step === 'offer' && onboarding.status === 'invited' && onboarding.inviteExpiresAt.getTime() <= Date.now()) {
+      await this.failRun(run, null, 'The offer has expired. Extend it first, then send it again.');
       return;
     }
+    const answers = await this.intakeAnswers(onboarding.formSubmissionId);
 
     const payload = buildPayload({
       runId: run.id,
@@ -198,6 +204,7 @@ export class OnboardingAutomationService {
       employerOrganizationId: onboarding.organizationId,
       onboarding,
       employee: employee ? { id: employee.id, employeeNumber: employee.employeeNumber } : null,
+      answers,
       invite,
       publicApiUrl: this.config.get('PUBLIC_API_URL')?.replace(/\/+$/, '') ?? null,
     });
@@ -300,6 +307,18 @@ export class OnboardingAutomationService {
 
   // ---- Internals ----
 
+  // The onboarding-form answers the letters need (CNIC, address, bank branch),
+  // read through the forms module's published interface.
+  private async intakeAnswers(submissionId: string | null): Promise<IntakeAnswers | null> {
+    if (!submissionId) return null;
+    try {
+      const { submission } = await this.forms.getSubmissionForProjection(toId(submissionId));
+      return submission.answers as IntakeAnswers;
+    } catch {
+      return null;
+    }
+  }
+
   private async settingsIn(organizationId: OrganizationId): Promise<OnboardingAutomationSettingsRecord> {
     return this.toSettingsRecord(await this.settingsRowIn(organizationId));
   }
@@ -363,7 +382,7 @@ export const applyDocuments = (
   callback: Pick<OnboardingAutomationCallback, 'documentUrl' | 'ndaUrl' | 'documentsFolderUrl'>,
 ): void => {
   if (callback.documentUrl) {
-    if (step === 'offerLetter') onboarding.offerLetterUrl = callback.documentUrl;
+    if (step === 'offer') onboarding.offerLetterUrl = callback.documentUrl;
     if (step === 'contract') onboarding.contractUrl = callback.documentUrl;
     if (step === 'salaryLetter') onboarding.salaryLetterUrl = callback.documentUrl;
   }

@@ -177,6 +177,9 @@ export const CandidatesPage = () => {
     startDate: '',
     probationDays: '90',
     noticePeriodDays: '30',
+    employmentBasis: 'fullTime',
+    partTimeStartDate: '',
+    partTimeEndDate: '',
     notes: '',
   });
   const offers = offersData?.offers ?? [];
@@ -519,6 +522,15 @@ export const CandidatesPage = () => {
             probationDays: offerForm.probationDays === '' ? null : Number(offerForm.probationDays),
             noticePeriodDays:
               offerForm.noticePeriodDays === '' ? null : Number(offerForm.noticePeriodDays),
+            employmentBasis: offerForm.employmentBasis,
+            partTimeStartDate:
+              offerForm.employmentBasis === 'partTime' && offerForm.partTimeStartDate
+                ? offerForm.partTimeStartDate
+                : null,
+            partTimeEndDate:
+              offerForm.employmentBasis === 'partTime' && offerForm.partTimeEndDate
+                ? offerForm.partTimeEndDate
+                : null,
             notes: offerForm.notes || null,
           },
         },
@@ -530,6 +542,9 @@ export const CandidatesPage = () => {
         startDate: '',
         probationDays: '90',
         noticePeriodDays: '30',
+        employmentBasis: 'fullTime',
+        partTimeStartDate: '',
+        partTimeEndDate: '',
         notes: '',
       });
       await refetchOffers();
@@ -835,6 +850,58 @@ export const CandidatesPage = () => {
                               }
                             />
                           </div>
+                          <div className="field">
+                            <label htmlFor={`offer-basis-${application.id}`}>Engagement</label>
+                            <select
+                              id={`offer-basis-${application.id}`}
+                              name={`offer-basis-${application.id}`}
+                              value={offerForm.employmentBasis}
+                              onChange={(event) =>
+                                setOfferForm((current) => ({
+                                  ...current,
+                                  employmentBasis: event.target.value,
+                                }))
+                              }
+                            >
+                              <option value="fullTime">Full-time</option>
+                              <option value="partTime">Part-time</option>
+                              <option value="intern">Internship</option>
+                            </select>
+                          </div>
+                          {offerForm.employmentBasis === 'partTime' ? (
+                            <>
+                              <div className="field">
+                                <label htmlFor={`offer-pt-start-${application.id}`}>Part-time from</label>
+                                <input
+                                  id={`offer-pt-start-${application.id}`}
+                                  name={`offer-pt-start-${application.id}`}
+                                  type="date"
+                                  value={offerForm.partTimeStartDate}
+                                  onChange={(event) =>
+                                    setOfferForm((current) => ({
+                                      ...current,
+                                      partTimeStartDate: event.target.value,
+                                    }))
+                                  }
+                                />
+                              </div>
+                              <div className="field">
+                                <label htmlFor={`offer-pt-end-${application.id}`}>Part-time until</label>
+                                <input
+                                  id={`offer-pt-end-${application.id}`}
+                                  name={`offer-pt-end-${application.id}`}
+                                  type="date"
+                                  value={offerForm.partTimeEndDate}
+                                  onChange={(event) =>
+                                    setOfferForm((current) => ({
+                                      ...current,
+                                      partTimeEndDate: event.target.value,
+                                    }))
+                                  }
+                                />
+                              </div>
+                            </>
+                          ) : null}
                           {offerError ? (
                             <p className="auth-error" role="alert">
                               {offerError}

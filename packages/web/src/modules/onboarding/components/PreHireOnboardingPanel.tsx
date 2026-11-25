@@ -19,11 +19,18 @@ import {
   ACTIVATE_PRE_HIRE_MUTATION,
   DEACTIVATE_PRE_HIRE_MUTATION,
   ONBOARDING_FOR_OFFER_QUERY,
-  REISSUE_PRE_HIRE_INVITE_MUTATION,
+  EXTEND_PRE_HIRE_OFFER_MUTATION,
   RUN_ONBOARDING_STEP_MUTATION,
   SET_ONBOARDING_DOCUMENT_MUTATION,
+  SET_ONBOARDING_EMPLOYEE_NUMBER_MUTATION,
 } from '../graphql/onboarding.operations';
-import { errorMessage, stepLabels, type PreHireOnboarding } from '../onboarding.shared';
+import {
+  basisLabels,
+  errorMessage,
+  offerExpired,
+  stepLabels,
+  type PreHireOnboarding,
+} from '../onboarding.shared';
 
 type Run = {
   readonly id: string;
@@ -38,6 +45,7 @@ type HrCase = PreHireOnboarding & {
   readonly offerId: string;
   readonly personalEmail: string;
   readonly employeeId: string | null;
+  readonly employeeNumber: string | null;
   readonly firstSignedInAt: string | null;
   readonly inviteExpiresAt: string;
   readonly inviteExpired: boolean;
@@ -106,7 +114,9 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
   }>(ONBOARDING_FOR_OFFER_QUERY, { variables: { offerId } });
   const [runStep, { loading: running }] = useMutation(RUN_ONBOARDING_STEP_MUTATION);
   const [setDocument, { loading: savingDocument }] = useMutation(SET_ONBOARDING_DOCUMENT_MUTATION);
-  const [reissue, { loading: reissuing }] = useMutation(REISSUE_PRE_HIRE_INVITE_MUTATION);
+  const [extendOffer, { loading: extending }] = useMutation(EXTEND_PRE_HIRE_OFFER_MUTATION);
+  const [setEmployeeNumber, { loading: savingNumber }] = useMutation(SET_ONBOARDING_EMPLOYEE_NUMBER_MUTATION);
+  const [employeeNumberDraft, setEmployeeNumberDraft] = useState<string | null>(null);
   const [activate, { loading: activating }] = useMutation(ACTIVATE_PRE_HIRE_MUTATION);
   const [deactivate] = useMutation(DEACTIVATE_PRE_HIRE_MUTATION);
   const [drafts, setDrafts] = useState<Partial<Record<DocumentKind, string>>>({});
@@ -178,7 +188,18 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
     }
   };
 
+  const expired = offerExpired(onboarding);
+  const placeholderNumber = onboarding.employeeNumber !== null && /^EMP-/i.test(onboarding.employeeNumber);
   const checklist: readonly { readonly label: string; readonly done: boolean; readonly detail: string }[] = [
+    {
+      label: 'Offer',
+      done: onboarding.status !== 'invited',
+      detail: `${basisLabels[onboarding.employmentBasis]}${
+        onboarding.partTimeStartDate
+          ? ` (${formatDate(onboarding.partTimeStartDate)}–${formatDate(onboarding.partTimeEndDate ?? onboarding.partTimeStartDate)})`
+          : ''
+      } · ${expired ? 'expired' : 'valid until'} ${formatDateTime(onboarding.offerValidUntil)}`,
+    },
     {
       label: 'Portal invite',
       done: onboarding.firstSignedInAt !== null,
@@ -200,7 +221,9 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
     {
       label: 'Employee record',
       done: onboarding.employeeId !== null,
-      detail: onboarding.employeeId ? 'Created from the offer' : 'Created when they accept',
+      detail: onboarding.employeeId
+        ? `Employee ID ${onboarding.employeeNumber ?? '—'}${placeholderNumber ? ' (placeholder — set the real one below)' : ''}`
+        : 'Created when they accept',
     },
     {
       label: 'Onboarding form',
@@ -264,9 +287,9 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
         ))}
       </ul>
 
-      {!closed && onboarding.status === 'invited' && !onboarding.firstSignedInAt ? (
+      {!closed && onboarding.status === 'invited' ? (
         <div className="prehire-panel-row">
-          {onboarding.inviteUrl ? (
+          {onboarding.inviteUrl && !onboarding.firstSignedInAt ? (
             <button
               className="button button-secondary"
               type="button"
@@ -278,18 +301,61 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
           ) : null}
           <button
             className="button button-secondary"
-            disabled={reissuing}
+            disabled={extending}
             type="button"
             onClick={() =>
               void act(
-                () => reissue({ variables: { offerId } }),
-                'New invite link ready — the old one no longer works.',
-                'Could not create a new invite.',
+                () => extendOffer({ variables: { offerId } }),
+                onboarding.firstSignedInAt
+                  ? 'Offer extended.'
+                  : 'Offer extended with a new invite link — the old one no longer works.',
+                'Could not extend the offer.',
               )
             }
           >
-            {onboarding.inviteExpired ? 'Send a new invite' : 'Replace invite link'}
+            {expired ? 'Extend expired offer' : 'Extend offer'}
           </button>
+        </div>
+      ) : null}
+
+      {!closed && onboarding.employeeId ? (
+        <div className="field prehire-employee-number">
+          <label htmlFor={`employee-number-${offerId}`}>Employee ID (printed on the letters)</label>
+          <div className="prehire-document-input">
+            <input
+              autoComplete="off"
+              id={`employee-number-${offerId}`}
+              name="employee-number"
+              spellCheck={false}
+              type="text"
+              value={employeeNumberDraft ?? onboarding.employeeNumber ?? ''}
+              onChange={(event) => setEmployeeNumberDraft(event.target.value)}
+            />
+            <button
+              className="button button-secondary"
+              disabled={
+                savingNumber ||
+                employeeNumberDraft === null ||
+                employeeNumberDraft.trim() === '' ||
+                employeeNumberDraft.trim() === onboarding.employeeNumber
+              }
+              type="button"
+              onClick={() =>
+                void act(
+                  async () => {
+                    await setEmployeeNumber({
+                      variables: { input: { offerId, employeeNumber: (employeeNumberDraft ?? '').trim() } },
+                    });
+                    setEmployeeNumberDraft(null);
+                  },
+                  'Employee ID saved.',
+                  'Could not save the Employee ID.',
+                )
+              }
+            >
+              Save
+            </button>
+          </div>
         </div>
       ) : null}
 

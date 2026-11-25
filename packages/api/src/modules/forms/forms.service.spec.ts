@@ -225,7 +225,7 @@ describe('FormsService', () => {
     expect(created.form.slug).toBe('employee-intake');
     expect(created.form.target).toBe('employeeIntake');
     expect(created.form.status).toBe('published');
-    expect(created.fields).toHaveLength(20);
+    expect(created.fields).toHaveLength(23);
 
     const existing = buildService({
       existingForm: {
@@ -241,8 +241,12 @@ describe('FormsService', () => {
       fields: [makeField({ fieldKey: 'firstName', step: 1 })],
     });
     const reused = await existing.service.ensureEmployeeIntakeForm();
-    expect(reused.fields).toHaveLength(1);
+    expect(reused.fields.length).toBeGreaterThanOrEqual(1);
     expect(existing.forms.create).not.toHaveBeenCalled();
+    // An older form gets the questions added to the template since, once.
+    expect(existing.fields.save).toHaveBeenCalledWith(
+      expect.objectContaining({ fieldKey: 'hasBankAlHabibAccount', formId: FORM }),
+    );
   });
 
   it('lays the intake template out as four steps with grounded projection targets', async () => {

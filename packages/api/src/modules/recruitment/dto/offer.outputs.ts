@@ -38,6 +38,16 @@ export class OfferView {
   @Field(() => Int, { nullable: true })
   noticePeriodDays!: number | null;
 
+  // One of EMPLOYMENT_BASES (@hrms/shared).
+  @Field()
+  employmentBasis!: string;
+
+  @Field(() => String, { nullable: true })
+  partTimeStartDate!: string | null;
+
+  @Field(() => String, { nullable: true })
+  partTimeEndDate!: string | null;
+
   @Field(() => [OfferExtraView])
   extras!: OfferExtraView[];
 

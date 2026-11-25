@@ -58,9 +58,9 @@ const configObjectSchema = z.object({
   // The web app's public origin (e.g. https://app.tethrhq.com). Pre-hire
   // invite links point here; without it they fall back to localhost.
   PUBLIC_APP_URL: z.string().url().optional(),
-  // How long a pre-hire invite link stays valid. An invite nobody opens in
-  // this window dies, and the login it would have opened stays unusable.
-  PRE_HIRE_INVITE_TTL_DAYS: z.coerce.number().int().positive().default(14),
+  // How long an offer stands (its letter's "valid until"). The portal invite
+  // expires with it: an offer nobody answers in time dies, and HR can extend it.
+  PRE_HIRE_OFFER_VALID_DAYS: z.coerce.number().int().positive().default(2),
 
   // A weak JWT secret is a security hole; require real entropy.
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),

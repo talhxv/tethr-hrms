@@ -1,8 +1,10 @@
+import { EMPLOYMENT_BASES } from '@hrms/shared';
 import { Field, Float, ID, InputType, Int } from '@nestjs/graphql';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsIn,
   IsInt,
   IsNumber,
   IsOptional,
@@ -59,6 +61,21 @@ export class CreateOfferInput {
   @IsInt()
   @Min(0)
   noticePeriodDays?: number | null;
+
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsIn([...EMPLOYMENT_BASES])
+  employmentBasis?: string | null;
+
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'partTimeStartDate must be an ISO date (YYYY-MM-DD)' })
+  partTimeStartDate?: string | null;
+
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'partTimeEndDate must be an ISO date (YYYY-MM-DD)' })
+  partTimeEndDate?: string | null;
 
   @Field(() => [OfferExtraInput], { nullable: true })
   @IsOptional()

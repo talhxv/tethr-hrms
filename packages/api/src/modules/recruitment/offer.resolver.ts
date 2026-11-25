@@ -1,4 +1,4 @@
-import { toId, type UserId } from '@hrms/shared';
+import { type EmploymentBasis, toId, type UserId } from '@hrms/shared';
 import { UseGuards } from '@nestjs/common';
 import { Args, Mutation, Query, Resolver } from '@nestjs/graphql';
 
@@ -40,6 +40,9 @@ export class OfferResolver {
       startDate: input.startDate,
       probationDays: input.probationDays ?? null,
       noticePeriodDays: input.noticePeriodDays ?? null,
+      employmentBasis: (input.employmentBasis ?? null) as EmploymentBasis | null,
+      partTimeStartDate: input.partTimeStartDate ?? null,
+      partTimeEndDate: input.partTimeEndDate ?? null,
       extras: input.extras ?? [],
       notes: input.notes ?? null,
     });
@@ -87,6 +90,9 @@ export class OfferResolver {
       startDate: record.offer.startDate,
       probationDays: record.offer.probationDays,
       noticePeriodDays: record.offer.noticePeriodDays,
+      employmentBasis: record.offer.employmentBasis,
+      partTimeStartDate: record.offer.partTimeStartDate,
+      partTimeEndDate: record.offer.partTimeEndDate,
       extras: record.offer.extras.map((extra) => ({ label: extra.label, value: extra.value })),
       status: record.offer.status,
       sentAt: record.offer.sentAt?.toISOString() ?? null,

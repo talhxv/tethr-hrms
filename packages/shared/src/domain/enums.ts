@@ -130,6 +130,12 @@ export type InterviewOutcome = (typeof INTERVIEW_OUTCOMES)[number];
 export const OFFER_STATUSES = ['draft', 'sent', 'accepted', 'declined', 'withdrawn'] as const;
 export type OfferStatus = (typeof OFFER_STATUSES)[number];
 
+// The basis an offer is made on. It picks the offer and contract letter
+// templates (full-time, part-time and intern letters differ), and an intern
+// offer hires an intern.
+export const EMPLOYMENT_BASES = ['fullTime', 'partTime', 'intern'] as const;
+export type EmploymentBasis = (typeof EMPLOYMENT_BASES)[number];
+
 export type AnnouncementAudience = 'all' | 'tethr' | 'client' | 'employee';
 
 export type FeedbackCategory = 'general' | 'people' | 'pay' | 'leave' | 'workplace';
@@ -220,16 +226,12 @@ export const ONBOARDING_CASE_STATUSES = [
 ] as const;
 export type OnboardingCaseStatus = (typeof ONBOARDING_CASE_STATUSES)[number];
 
-// The documents the external workflow (n8n) produces or sends for a case.
-// offerLetter: draft the offer letter. offerEmail: email the offer and the
-// portal invite from hr@. contract: draft the contract and NDA. salaryLetter:
-// the salary account opening letter for the bank.
-export const ONBOARDING_AUTOMATION_STEPS = [
-  'offerLetter',
-  'offerEmail',
-  'contract',
-  'salaryLetter',
-] as const;
+// The document steps the external workflow (n8n) runs for a case — each one
+// generates the document from its template AND sends it, as the Notion-driven
+// workflow did. offer: offer letter + email with the portal invite (runs when
+// the offer is sent). contract: contract and NDA. salaryLetter: the salary
+// account opening letter for the bank.
+export const ONBOARDING_AUTOMATION_STEPS = ['offer', 'contract', 'salaryLetter'] as const;
 export type OnboardingAutomationStep = (typeof ONBOARDING_AUTOMATION_STEPS)[number];
 
 // queued: recorded, waiting for the outbox relay. delivered: the workflow
