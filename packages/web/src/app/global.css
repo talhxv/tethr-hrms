@@ -4772,6 +4772,16 @@ label.record-field-label {
   margin-top: var(--hrms-space-5);
 }
 
+/* Several actions in a narrow panel: wrap onto a second row instead of
+   squeezing each label onto two lines. */
+.record-panel-actions-wrap {
+  flex-wrap: wrap;
+}
+
+.record-panel-actions-wrap .button {
+  white-space: nowrap;
+}
+
 .record-panel-error {
   margin-top: var(--hrms-space-3);
 }

@@ -21,7 +21,10 @@ const CLIENT = toId<OrganizationId>('org-client');
 const USER = toId<UserId>('user-1');
 const OFFER_ID = 'offer-1';
 
-const buildService = (options: { offers?: Partial<Offer>[]; offer?: Partial<Offer> } = {}) => {  const offer = {
+const buildService = (
+  options: { offers?: Partial<Offer>[]; offer?: Partial<Offer>; posting?: Partial<JobPosting> } = {},
+) => {
+  const offer = {
     id: OFFER_ID,
     organizationId: TETHR,
     applicationId: 'application-1',
@@ -58,6 +61,7 @@ const buildService = (options: { offers?: Partial<Offer>[]; offer?: Partial<Offe
     sourceOrganizationId: CLIENT,
     sourceHiringRequestId: 'request-1',
     isPublished: true,
+    ...options.posting,
   } as unknown as JobPosting;
 
   type FakeManager = {
@@ -362,6 +366,29 @@ describe('OfferService', () => {
         expectedStatus: 'filled',
       },
       manager,
+    );
+  });
+
+  it('a directly posted role fills its title’s position and touches no hiring request', async () => {
+    const { service, positions, recruitment, assignments, platformScope } = buildService({
+      posting: { sourceHiringRequestId: null, sourceOrganizationId: TETHR },
+    });
+
+    await service.accept(OFFER_ID, USER);
+
+    expect(recruitment.updateHiringRequest).not.toHaveBeenCalled();
+    expect(recruitment.linkPositionForRequest).not.toHaveBeenCalled();
+    expect(positions.ensureByTitle).toHaveBeenCalledWith('Staff Engineer', expect.anything());
+    expect(positions.setStatus).toHaveBeenCalledWith('position-1', 'filled', expect.anything());
+    expect(assignments.create).toHaveBeenCalledWith(
+      expect.objectContaining({ employeeId: 'employee-1', positionId: 'position-1' }),
+      expect.anything(),
+    );
+    // The hire lands in the posting's chosen workspace (Tethr here).
+    expect(platformScope.switchTo).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationId: TETHR }),
+      expect.any(Function),
+      expect.anything(),
     );
   });
 

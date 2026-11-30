@@ -109,6 +109,21 @@ export type ApplicationStage = (typeof APPLICATION_STAGES)[number];
 export const APPLICATION_OUTCOMES = ['active', 'rejected', 'withdrawn', 'hired'] as const;
 export type ApplicationOutcome = (typeof APPLICATION_OUTCOMES)[number];
 
+// How a job posting is advertised. Both feed the public careers listing on
+// tethrhq.com, so they are part of the public contract.
+export const JOB_EMPLOYMENT_TYPES = ['fullTime', 'partTime', 'contract', 'internship'] as const;
+export type JobEmploymentType = (typeof JOB_EMPLOYMENT_TYPES)[number];
+
+export const JOB_EMPLOYMENT_TYPE_LABELS: Readonly<Record<JobEmploymentType, string>> = {
+  fullTime: 'Full-time',
+  partTime: 'Part-time',
+  contract: 'Contract',
+  internship: 'Internship',
+};
+
+export const JOB_SALARY_PERIODS = ['hour', 'month', 'year'] as const;
+export type JobSalaryPeriod = (typeof JOB_SALARY_PERIODS)[number];
+
 // The agency's batch flow: we rank candidates internally into a round, present
 // it to the client, collect per-candidate verdicts, then close the round.
 export const SHORTLIST_STATUSES = ['draft', 'presented', 'feedbackReceived', 'closed'] as const;

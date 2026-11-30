@@ -31,6 +31,7 @@ import {
   IconCalendarEvent,
   IconListCheck,
   IconUsers,
+  IconWorld,
   IconUsersGroup,
   IconX,
   type TablerIcon,
@@ -101,6 +102,7 @@ const tethrNavigation: readonly NavigationEntry[] = [
     icon: IconBriefcase,
     items: [
       { label: 'Requests', to: '/hiring', icon: IconBriefcase },
+      { label: 'Job postings', to: '/hiring/postings', icon: IconWorld },
       { label: 'Candidates', to: '/hiring/candidates', icon: IconUsers },
       { label: 'Shortlists', to: '/hiring/shortlists', icon: IconListCheck },
       { label: 'Interviews', to: '/hiring/interviews', icon: IconCalendarEvent },
@@ -340,8 +342,10 @@ export const AppShell = () => {
           user?.roleKeys.includes('clientMember'),
       );
     }
-    // The candidate pool, shortlists and interviews are Tethr-only data.
+    // Job postings, the candidate pool, shortlists and interviews are
+    // Tethr-only data.
     if (
+      item.to === '/hiring/postings' ||
       item.to === '/hiring/candidates' ||
       item.to === '/hiring/shortlists' ||
       item.to === '/hiring/interviews'

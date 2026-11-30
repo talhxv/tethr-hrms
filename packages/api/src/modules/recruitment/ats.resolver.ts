@@ -1,4 +1,11 @@
-import { toId, type HiringRequestId, type JobPostingId, type OrganizationId } from '@hrms/shared';
+import {
+  toId,
+  type HiringRequestId,
+  type JobEmploymentType,
+  type JobPostingId,
+  type JobSalaryPeriod,
+  type OrganizationId,
+} from '@hrms/shared';
 import { UseGuards } from '@nestjs/common';
 import { Args, ID, Mutation, Query, Resolver } from '@nestjs/graphql';
 
@@ -7,9 +14,15 @@ import { PERMISSIONS } from '../../core/authz/permissions';
 import { PermissionsGuard } from '../../core/authz/permissions.guard';
 import { RequirePermissions } from '../../core/authz/require-permissions.decorator';
 
-import { AtsService } from './ats.service';
+import { AtsService, type JobPostingContent } from './ats.service';
 import { ApplicationView, CvParseView } from './dto/application.output';
-import { CreateCandidateInput, PublishHiringRequestInput, UpdateApplicationInput } from './dto/ats.inputs';
+import {
+  CreateCandidateInput,
+  CreateJobPostingInput,
+  PublishHiringRequestInput,
+  UpdateApplicationInput,
+  UpdateJobPostingInput,
+} from './dto/ats.inputs';
 import { CandidateDetailView, CandidateView, JobPostingView, PublishedPostingView } from './dto/candidate.output';
 import type { Application } from './entities/application.entity';
 import type { Candidate } from './entities/candidate.entity';
@@ -69,7 +82,24 @@ export class AtsResolver {
   @UseGuards(PermissionsGuard)
   @RequirePermissions(PERMISSIONS.candidateRead)
   async jobPostings(): Promise<JobPostingView[]> {
-    return (await this.ats.listPostings()).map((posting) => this.toPostingView(posting));
+    const postings = await this.ats.listPostings();
+    // Live postings carry a fresh apply link so the postings page can show and
+    // copy it. The form is looked up once, not per posting.
+    const formId = postings.some((posting) => posting.isPublished)
+      ? await this.ats.applicationFormId()
+      : null;
+    return postings.map((posting) =>
+      this.toPostingView(
+        posting,
+        formId && posting.isPublished
+          ? `/apply/${this.formTokens.mint({
+              formId,
+              organizationId: toId(posting.organizationId),
+              refId: posting.id,
+            })}`
+          : null,
+      ),
+    );
   }
 
   // Applications for one posting: what the shortlist builder ranks from.
@@ -119,6 +149,62 @@ export class AtsResolver {
     @Args('postingId', { type: () => ID }) postingId: string,
   ): Promise<JobPostingView> {
     return this.toPostingView(await this.ats.unpublishPosting(toId<JobPostingId>(postingId)));
+  }
+
+  // Tethr HR posts a role directly, without a client's hiring request. Tethr
+  // workspace only (the service asserts it); live postings switched on for the
+  // website appear on the tethrhq.com careers page.
+  @Mutation(() => JobPostingView)
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions(PERMISSIONS.hiringRequestManage)
+  async createJobPosting(@Args('input') input: CreateJobPostingInput): Promise<JobPostingView> {
+    const posting = await this.ats.createDirectPosting({
+      title: input.title,
+      description: input.description ?? null,
+      tagline: input.tagline ?? null,
+      responsibilities: input.responsibilities ?? [],
+      requirements: input.requirements ?? [],
+      note: input.note ?? null,
+      employmentType: (input.employmentType ?? null) as JobEmploymentType | null,
+      location: input.location ?? null,
+      department: input.department ?? null,
+      salaryMin: input.salaryMin ?? null,
+      salaryMax: input.salaryMax ?? null,
+      salaryCurrency: input.salaryCurrency ?? null,
+      salaryPeriod: (input.salaryPeriod ?? null) as JobSalaryPeriod | null,
+      publishSalaryRange: input.publishSalaryRange ?? true,
+      listedOnWebsite: input.listedOnWebsite ?? true,
+      closesOn: input.closesOn ?? null,
+      hireIntoOrganizationId: input.hireIntoOrganizationId
+        ? toId<OrganizationId>(input.hireIntoOrganizationId)
+        : null,
+      publish: input.publish ?? true,
+    });
+    return this.toPostingView(posting, posting.isPublished ? await this.applyPathFor(posting) : null);
+  }
+
+  // Edits what a posting advertises. Only the fields sent are changed.
+  @Mutation(() => JobPostingView)
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions(PERMISSIONS.hiringRequestManage)
+  async updateJobPosting(@Args('input') input: UpdateJobPostingInput): Promise<JobPostingView> {
+    const { postingId, ...fields } = input;
+    const changes = Object.fromEntries(
+      Object.entries(fields).filter(([, value]) => value !== undefined),
+    ) as Partial<JobPostingContent>;
+    const posting = await this.ats.updatePostingContent(toId<JobPostingId>(postingId), changes);
+    return this.toPostingView(posting, posting.isPublished ? await this.applyPathFor(posting) : null);
+  }
+
+  // Puts a direct posting back on the air after it was unpublished.
+  @Mutation(() => JobPostingView)
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions(PERMISSIONS.hiringRequestManage)
+  async publishJobPosting(
+    @Args('postingId', { type: () => ID }) postingId: string,
+  ): Promise<JobPostingView> {
+    const posting = await this.ats.publishDirectPosting(toId<JobPostingId>(postingId));
+    return this.toPostingView(posting, await this.applyPathFor(posting));
   }
 
   // Live posting state for a request (null when it was never published), so the
@@ -250,6 +336,18 @@ export class AtsResolver {
       salaryMax: posting.salaryMax === null ? null : Number(posting.salaryMax),
       salaryCurrency: posting.salaryCurrency,
       sourceHiringRequestId: posting.sourceHiringRequestId,
+      sourceOrganizationId: posting.sourceOrganizationId,
+      description: posting.description,
+      tagline: posting.tagline,
+      responsibilities: posting.responsibilities,
+      requirements: posting.requirements,
+      note: posting.note,
+      employmentType: posting.employmentType,
+      location: posting.location,
+      department: posting.department,
+      salaryPeriod: posting.salaryPeriod,
+      publishSalaryRange: posting.publishSalaryRange,
+      listedOnWebsite: posting.listedOnWebsite,
       applyPath,
     };
   }

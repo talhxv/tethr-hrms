@@ -1,6 +1,26 @@
-import { APPLICATION_OUTCOMES, APPLICATION_STAGES } from '@hrms/shared';
-import { Field, Int, InputType } from '@nestjs/graphql';
-import { IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import {
+  APPLICATION_OUTCOMES,
+  APPLICATION_STAGES,
+  JOB_EMPLOYMENT_TYPES,
+  JOB_SALARY_PERIODS,
+} from '@hrms/shared';
+import { Field, Float, Int, InputType } from '@nestjs/graphql';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsDateString,
+  IsEmail,
+  IsIn,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 
 @InputType()
 export class CreateCandidateInput {
@@ -72,6 +92,134 @@ export class UpdateApplicationInput {
   @IsString()
   @MaxLength(4000)
   notes?: string | null;
+}
+
+// The advertised content of a posting, shared by create and update. On update
+// every field is optional and only the ones sent are changed.
+@InputType({ isAbstract: true })
+class JobPostingContentInput {
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(10000)
+  description?: string | null;
+
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  tagline?: string | null;
+
+  @Field(() => [String], { nullable: true })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @MaxLength(300, { each: true })
+  responsibilities?: string[];
+
+  @Field(() => [String], { nullable: true })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @MaxLength(300, { each: true })
+  requirements?: string[];
+
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string | null;
+
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsIn([...JOB_EMPLOYMENT_TYPES])
+  employmentType?: string | null;
+
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  location?: string | null;
+
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  department?: string | null;
+
+  @Field(() => Float, { nullable: true })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  salaryMin?: number | null;
+
+  @Field(() => Float, { nullable: true })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  salaryMax?: number | null;
+
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(3)
+  salaryCurrency?: string | null;
+
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsIn([...JOB_SALARY_PERIODS])
+  salaryPeriod?: string | null;
+
+  @Field(() => Boolean, { nullable: true })
+  @IsOptional()
+  @IsBoolean()
+  publishSalaryRange?: boolean;
+
+  @Field(() => Boolean, { nullable: true })
+  @IsOptional()
+  @IsBoolean()
+  listedOnWebsite?: boolean;
+
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsDateString()
+  closesOn?: string | null;
+}
+
+@InputType()
+export class CreateJobPostingInput extends JobPostingContentInput {
+  @Field()
+  @IsString()
+  @MaxLength(200)
+  title!: string;
+
+  // Where an accepted offer lands the hire: Tethr (omitted) or a client
+  // workspace id. The service checks it is one of the two.
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsUUID()
+  hireIntoOrganizationId?: string | null;
+
+  // False saves a draft that is not live yet.
+  @Field(() => Boolean, { nullable: true })
+  @IsOptional()
+  @IsBoolean()
+  publish?: boolean;
+}
+
+@InputType()
+export class UpdateJobPostingInput extends JobPostingContentInput {
+  @Field()
+  @IsUUID()
+  postingId!: string;
+
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  title?: string;
 }
 
 @InputType()

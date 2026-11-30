@@ -67,8 +67,46 @@ export class JobPostingView {
   @Field(() => String, { nullable: true })
   salaryCurrency!: string | null;
 
+  // Null for a posting Tethr HR posted directly.
+  @Field(() => ID, { nullable: true })
+  sourceHiringRequestId!: string | null;
+
+  // The workspace an accepted offer lands the hire in.
   @Field(() => ID)
-  sourceHiringRequestId!: string;
+  sourceOrganizationId!: string;
+
+  @Field(() => String, { nullable: true })
+  description!: string | null;
+
+  @Field(() => String, { nullable: true })
+  tagline!: string | null;
+
+  @Field(() => [String])
+  responsibilities!: string[];
+
+  @Field(() => [String])
+  requirements!: string[];
+
+  @Field(() => String, { nullable: true })
+  note!: string | null;
+
+  @Field(() => String, { nullable: true })
+  employmentType!: string | null;
+
+  @Field(() => String, { nullable: true })
+  location!: string | null;
+
+  @Field(() => String, { nullable: true })
+  department!: string | null;
+
+  @Field(() => String, { nullable: true })
+  salaryPeriod!: string | null;
+
+  @Field()
+  publishSalaryRange!: boolean;
+
+  @Field()
+  listedOnWebsite!: boolean;
 
   // Minted on demand for a live posting (the request panel needs a link it can
   // copy after a reload); null when the posting is not published or the caller

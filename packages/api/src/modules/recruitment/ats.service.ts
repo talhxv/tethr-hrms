@@ -11,7 +11,9 @@ import {
   type FormId,
   type FormSubmissionId,
   type HiringRequestId,
+  type JobEmploymentType,
   type JobPostingId,
+  type JobSalaryPeriod,
   type OrganizationId,
 } from '@hrms/shared';
 import { Inject, Injectable, Logger } from '@nestjs/common';
@@ -97,7 +99,101 @@ const currencyCode = (value: string | undefined): string | null => {
   return /^[A-Z]{3}$/.test(code) ? code : null;
 };
 
-const EMAIL_PATTERN = /^[^\s@]+@(?=[^\s@][^\s@]*\.[^\s@])[^\s@]+$/;
+// The advertised content of a posting: everything the careers page renders.
+export type JobPostingContent = {
+  readonly title: string;
+  readonly description: string | null;
+  readonly tagline: string | null;
+  readonly responsibilities: readonly string[];
+  readonly requirements: readonly string[];
+  readonly note: string | null;
+  readonly employmentType: JobEmploymentType | null;
+  readonly location: string | null;
+  readonly department: string | null;
+  readonly salaryMin: number | null;
+  readonly salaryMax: number | null;
+  readonly salaryCurrency: string | null;
+  readonly salaryPeriod: JobSalaryPeriod | null;
+  readonly publishSalaryRange: boolean;
+  readonly listedOnWebsite: boolean;
+  readonly closesOn: string | null;
+};
+
+const MAX_LIST_ITEMS = 20;
+
+const cleanList = (items: readonly string[], label: string): string[] => {
+  const cleaned = items.map((item) => item.trim()).filter((item) => item !== '');
+  if (cleaned.length > MAX_LIST_ITEMS) {
+    throw new ValidationFailedError(`Keep ${label} to ${MAX_LIST_ITEMS} points or fewer`);
+  }
+  return cleaned.map((item) => item.slice(0, 300));
+};
+
+const optionalText = (value: string | null | undefined, maxLength: number): string | null => {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed.slice(0, maxLength) : null;
+};
+
+const normalizePostingContent = (
+  input: JobPostingContent,
+): Omit<JobPostingContent, 'salaryMin' | 'salaryMax'> & {
+  readonly salaryMin: string | null;
+  readonly salaryMax: string | null;
+  readonly responsibilities: string[];
+  readonly requirements: string[];
+} => {
+  const title = input.title.trim();
+  if (title === '') {
+    throw new ValidationFailedError('A job posting needs a title');
+  }
+  const { salaryMin, salaryMax } = input;
+  if (salaryMin !== null && salaryMax !== null && salaryMin > salaryMax) {
+    throw new ValidationFailedError('The minimum salary is above the maximum');
+  }
+  const currency = input.salaryCurrency?.trim().toUpperCase() ?? '';
+  if (currency !== '' && !/^[A-Z]{3}$/.test(currency)) {
+    throw new ValidationFailedError('Use a three-letter currency code, such as USD or PKR');
+  }
+  return {
+    title: title.slice(0, 200),
+    description: optionalText(input.description, 10000),
+    tagline: optionalText(input.tagline, 160),
+    responsibilities: cleanList(input.responsibilities, 'responsibilities'),
+    requirements: cleanList(input.requirements, 'requirements'),
+    note: optionalText(input.note, 500),
+    employmentType: input.employmentType,
+    location: optionalText(input.location, 120),
+    department: optionalText(input.department, 120),
+    salaryMin: salaryMin === null ? null : salaryMin.toFixed(2),
+    salaryMax: salaryMax === null ? null : salaryMax.toFixed(2),
+    salaryCurrency: currency === '' ? null : currency,
+    salaryPeriod: input.salaryPeriod,
+    publishSalaryRange: input.publishSalaryRange,
+    listedOnWebsite: input.listedOnWebsite,
+    closesOn: input.closesOn,
+  };
+};
+
+const contentOf = (posting: JobPosting): JobPostingContent => ({
+  title: posting.title,
+  description: posting.description,
+  tagline: posting.tagline,
+  responsibilities: posting.responsibilities,
+  requirements: posting.requirements,
+  note: posting.note,
+  employmentType: posting.employmentType,
+  location: posting.location,
+  department: posting.department,
+  salaryMin: posting.salaryMin === null ? null : Number(posting.salaryMin),
+  salaryMax: posting.salaryMax === null ? null : Number(posting.salaryMax),
+  salaryCurrency: posting.salaryCurrency,
+  salaryPeriod: posting.salaryPeriod,
+  publishSalaryRange: posting.publishSalaryRange,
+  listedOnWebsite: posting.listedOnWebsite,
+  closesOn: posting.closesOn,
+});
+
+const EMAIL_PATTERN =/^[^\s@]+@(?=[^\s@][^\s@]*\.[^\s@])[^\s@]+$/;
 
 // Postgres unique-violation, as surfaced by the pg driver (same check the
 // finance services use).
@@ -270,6 +366,133 @@ export class AtsService {
       after: { sourceHiringRequestId: saved.sourceHiringRequestId },
     });
     return saved;
+  }
+
+  // --- Direct postings (Tethr HR posts a role without a hiring request) ---------
+
+  // Restricted to the Tethr workspace: the careers page lists Tethr's postings
+  // only. `hireIntoOrganizationId` is where an accepted offer lands the hire —
+  // Tethr itself (the default) or one of its client workspaces.
+  async createDirectPosting(input: JobPostingContent & {
+    readonly hireIntoOrganizationId?: OrganizationId | null;
+    readonly publish: boolean;
+  }): Promise<JobPosting> {
+    const operator = await this.platformScope.assertOperator(PERMISSIONS.hiringRequestManage);
+    const hireInto = input.hireIntoOrganizationId ?? operator.organizationId;
+    if (hireInto !== operator.organizationId) {
+      const clients = await this.platformScope.listClientOrganizationIds();
+      if (!clients.includes(hireInto)) {
+        throw new ValidationFailedError('Choose Tethr or one of its client workspaces');
+      }
+    }
+    const content = normalizePostingContent(input);
+    const posting = await this.postings.save(
+      this.postings.create({
+        organizationId: operator.organizationId,
+        sourceHiringRequestId: null,
+        sourceOrganizationId: hireInto,
+        slug: await this.uniqueSlug(content.title),
+        ...content,
+        isPublished: input.publish,
+        postedAt: input.publish ? new Date() : null,
+      }),
+    );
+    await this.audit.record({
+      action: 'create',
+      resourceType: 'job_posting',
+      resourceId: posting.id,
+      after: { title: posting.title, isPublished: posting.isPublished },
+    });
+    return posting;
+  }
+
+  // Edits the advertised content of any posting, request-born or direct. The
+  // slug stays put so links already shared keep working.
+  async updatePostingContent(
+    postingId: JobPostingId,
+    input: Partial<JobPostingContent>,
+  ): Promise<JobPosting> {
+    await this.platformScope.assertOperator(PERMISSIONS.hiringRequestManage);
+    const posting = await this.getPosting(postingId);
+    const merged = normalizePostingContent({ ...contentOf(posting), ...input });
+    Object.assign(posting, merged);
+    const saved = await this.postings.save(posting);
+    await this.audit.record({
+      action: 'update',
+      resourceType: 'job_posting',
+      resourceId: saved.id,
+      after: { title: saved.title, listedOnWebsite: saved.listedOnWebsite },
+    });
+    return saved;
+  }
+
+  // Puts a direct posting back on the air. A request-born posting is
+  // re-published from its request, which re-checks that the request is open.
+  async publishDirectPosting(postingId: JobPostingId): Promise<JobPosting> {
+    await this.platformScope.assertOperator(PERMISSIONS.hiringRequestManage);
+    const posting = await this.getPosting(postingId);
+    if (posting.sourceHiringRequestId !== null) {
+      throw new ConflictError('Publish this posting from its hiring request');
+    }
+    if (posting.isPublished) {
+      return posting;
+    }
+    posting.isPublished = true;
+    posting.postedAt = posting.postedAt ?? new Date();
+    const saved = await this.postings.save(posting);
+    await this.audit.record({
+      action: 'publish',
+      resourceType: 'job_posting',
+      resourceId: saved.id,
+    });
+    return saved;
+  }
+
+  // What the tethrhq.com careers page shows: live postings in Tethr's
+  // workspace that are switched on for the website. Called without a login,
+  // so it establishes Tethr's tenant itself and reads nothing else.
+  // Returns the application form and workspace too, so the caller can mint each
+  // posting's signed apply link.
+  async listWebsitePostings(): Promise<{
+    readonly postings: readonly JobPosting[];
+    readonly formId: FormId | null;
+    readonly organizationId: OrganizationId;
+  }> {
+    const organizationId = await this.platformScope.resolveTethrOrganizationId();
+    const today = new Date().toISOString().slice(0, 10);
+    return this.tenantContext.run({ organizationId, userId: null }, async () => {
+      const live = (
+        await this.postings.find({
+          where: { isPublished: true, listedOnWebsite: true } as FindOptionsWhere<JobPosting>,
+          order: { postedAt: 'DESC' },
+        })
+      ).filter((posting) => posting.closesOn === null || posting.closesOn >= today);
+      if (live.length === 0) {
+        return { postings: live, formId: null, organizationId };
+      }
+      const form = await this.forms.ensureApplicationForm();
+      return { postings: live, formId: toId<FormId>(form.form.id), organizationId };
+    });
+  }
+
+  private async uniqueSlug(title: string): Promise<string> {
+    const base = slugify(title);
+    for (let suffix = 1; suffix < 50; suffix += 1) {
+      const candidate = suffix === 1 ? base : `${base}-${suffix}`;
+      const taken = await this.postings.findOne({
+        where: { slug: candidate } as FindOptionsWhere<JobPosting>,
+      });
+      if (!taken) {
+        return candidate;
+      }
+    }
+    return `${base}-${Date.now().toString(36)}`;
+  }
+
+  // The workspace's standard application form, shared by every posting.
+  async applicationFormId(): Promise<FormId> {
+    const form = await this.forms.ensureApplicationForm();
+    return toId<FormId>(form.form.id);
   }
 
   // The first consumer of the form builder: the standard application form is the

@@ -28,6 +28,7 @@ import { LeaveTriagePage } from '../modules/leave/pages/LeaveTriagePage';
 import { CandidatesPage } from '../modules/recruitment/pages/CandidatesPage';
 import { HiringRequestsPage } from '../modules/recruitment/pages/HiringRequestsPage';
 import { InterviewsPage } from '../modules/recruitment/pages/InterviewsPage';
+import { JobPostingsPage } from '../modules/recruitment/pages/JobPostingsPage';
 import { ShortlistsPage } from '../modules/recruitment/pages/ShortlistsPage';
 import { EmployeeWorkspacePage } from '../modules/self-service/pages/EmployeeWorkspacePage';
 import { MyProfilePage } from '../modules/self-service/pages/MyProfilePage';
@@ -136,6 +137,7 @@ export const AppRouter = () => (
               <RequirePortal portals={['tethr']} roleKeys={['tethrAdmin', 'tethrHr']} />
             }
           >
+            <Route path="/hiring/postings" element={<JobPostingsPage />} />
             <Route path="/hiring/candidates" element={<CandidatesPage />} />
             <Route path="/hiring/shortlists" element={<ShortlistsPage />} />
             <Route path="/hiring/interviews" element={<InterviewsPage />} />
