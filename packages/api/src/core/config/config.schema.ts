@@ -47,6 +47,16 @@ const configObjectSchema = z.object({
   EMAIL_FROM: z.string().email().optional(),
   SLACK_WEBHOOK_URL: z.string().url().optional(),
 
+  // The shared secret the tethrhq.com server sends when it records a Book a
+  // call lead. Unset, the website endpoints refuse every request.
+  WEBSITE_LEADS_TOKEN: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() || undefined)
+    .pipe(z.string().min(32, 'WEBSITE_LEADS_TOKEN must be at least 32 characters').optional()),
+  // Where the web app is served, for links in team alerts.
+  WEB_APP_URL: z.string().url().default('https://app.tethrhq.com'),
+
   // A weak JWT secret is a security hole; require real entropy.
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
   JWT_EXPIRES_IN: z.coerce.number().int().positive().default(3600),

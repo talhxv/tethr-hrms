@@ -29,6 +29,10 @@ export const PERMISSIONS = {
   shortlistRead: 'shortlist:read',
   shortlistDecide: 'shortlist:decide',
   formManage: 'form:manage',
+  // Website sales leads are Tethr-only data (PlatformScopeService also checks
+  // the caller is in the Tethr workspace).
+  leadRead: 'lead:read',
+  leadManage: 'lead:manage',
   assessmentRead: 'assessment:read',
   assessmentWrite: 'assessment:write',
   documentRead: 'document:read',

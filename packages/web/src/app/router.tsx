@@ -24,6 +24,7 @@ import { PayrollRunDetailPage } from '../modules/finance/payroll/pages/PayrollRu
 import { ApplyPage } from '../modules/forms/pages/ApplyPage';
 import { EmployeeIntakePage } from '../modules/forms/pages/EmployeeIntakePage';
 import { OnboardingIntakePage } from '../modules/forms/pages/OnboardingIntakePage';
+import { LeadsPage } from '../modules/leads/pages/LeadsPage';
 import { LeaveTriagePage } from '../modules/leave/pages/LeaveTriagePage';
 import { CandidatesPage } from '../modules/recruitment/pages/CandidatesPage';
 import { HiringRequestsPage } from '../modules/recruitment/pages/HiringRequestsPage';
@@ -137,6 +138,7 @@ export const AppRouter = () => (
               <RequirePortal portals={['tethr']} roleKeys={['tethrAdmin', 'tethrHr']} />
             }
           >
+            <Route path="/leads" element={<LeadsPage />} />
             <Route path="/hiring/postings" element={<JobPostingsPage />} />
             <Route path="/hiring/candidates" element={<CandidatesPage />} />
             <Route path="/hiring/shortlists" element={<ShortlistsPage />} />

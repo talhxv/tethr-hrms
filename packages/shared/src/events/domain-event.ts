@@ -32,6 +32,7 @@ import type {
   HiringRequestId,
   InvoiceId,
   LeaveRequestId,
+  LeadId,
   LeaveTypeId,
   OrganizationId,
   PayrollRunId,
@@ -75,6 +76,8 @@ export const DOMAIN_EVENT_NAMES = [
   'hiringRequest.submitted',
   'hiringRequest.updated',
   'offer.accepted',
+  'lead.captured',
+  'lead.booked',
   'form.submitted',
   'announcement.published',
   'employeeFeedback.submitted',
@@ -220,6 +223,26 @@ export type DomainEventPayloads = {
     // Carried so the notification consumer can name the request without a
     // second lookup in another aggregate.
     readonly positionTitle: string;
+  };
+  // A visitor submitted the website's Book a call form. Carries what the team
+  // alert names, so the consumer needs no second lookup.
+  'lead.captured': {
+    readonly leadId: LeadId;
+    readonly name: string;
+    readonly title: string;
+    readonly company: string;
+    readonly email: string;
+    readonly challenge: string;
+    readonly headcount: string;
+    readonly timeline: string;
+    readonly verified: boolean;
+  };
+  'lead.booked': {
+    readonly leadId: LeadId;
+    readonly name: string;
+    readonly company: string;
+    readonly callStartsAt: string;
+    readonly meetingLink: string | null;
   };
   'offer.accepted': {
     // The hire is complete; compensation records the employee's first revision

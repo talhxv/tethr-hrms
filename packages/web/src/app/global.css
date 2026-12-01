@@ -4774,6 +4774,16 @@ label.record-field-label {
 
 /* Several actions in a narrow panel: wrap onto a second row instead of
    squeezing each label onto two lines. */
+.record-link {
+  color: var(--hrms-color-accent-accent11);
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.record-link:hover {
+  text-decoration: underline;
+}
+
 .record-panel-actions-wrap {
   flex-wrap: wrap;
 }

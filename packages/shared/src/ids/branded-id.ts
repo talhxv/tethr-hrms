@@ -75,6 +75,9 @@ export type EmployeeLeaveEntitlementId = Brand<string, 'EmployeeLeaveEntitlement
 export type AnnouncementId = Brand<string, 'AnnouncementId'>;
 export type EmployeeFeedbackId = Brand<string, 'EmployeeFeedbackId'>;
 
+// --- Leads ---
+export type LeadId = Brand<string, 'LeadId'>;
+
 // --- Platform infrastructure ---
 export type DocumentId = Brand<string, 'DocumentId'>;
 

@@ -1,6 +1,7 @@
 import { useApolloClient, useLazyQuery } from '@apollo/client';
 import type { PortalKind, WorkspaceBrandColor } from '@hrms/shared';
 import {
+  IconAddressBook,
   IconArrowsRightLeft,
   IconBriefcase,
   IconBuildingCommunity,
@@ -119,6 +120,7 @@ const tethrNavigation: readonly NavigationEntry[] = [
       { label: 'Expenses', to: '/expenses', icon: IconReceipt },
     ],
   },
+  { kind: 'link', label: 'Leads', to: '/leads', icon: IconAddressBook },
   {
     kind: 'group',
     label: 'Engage',
@@ -342,6 +344,12 @@ export const AppShell = () => {
           user?.roleKeys.includes('clientMember'),
       );
     }
+    // Website leads are for Tethr admin and HR.
+    if (item.to === '/leads') {
+      return Boolean(
+        user?.roleKeys.includes('tethrAdmin') || user?.roleKeys.includes('tethrHr'),
+      );
+    }
     // Job postings, the candidate pool, shortlists and interviews are
     // Tethr-only data.
     if (
@@ -366,6 +374,7 @@ export const AppShell = () => {
   };
   const visibleNavigation: readonly NavigationEntry[] = navigation
     .filter((entry) => entry.kind !== 'link' || entry.to !== '/compensation' || canViewCompensation)
+    .filter((entry) => entry.kind !== 'link' || entry.to !== '/leads' || isVisibleItem(entry))
     .map((entry): NavigationEntry => {
       if (entry.kind === 'link') return entry;
       // Workspace users live in /settings/members now, not in the People strip.
