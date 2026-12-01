@@ -4,6 +4,8 @@ A Human Resource Management System built as a **modular monolith** — one deplo
 
 New here? Read [CLAUDE.md](CLAUDE.md) and the four docs it links ([context](context.md), [architecture](architecture.md), [plan](plan.md), [design](design.md)).
 
+What changed in each version: [release notes](CHANGELOG.md).
+
 ## Prerequisites
 
 - Node.js ≥ 22.20
