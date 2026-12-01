@@ -1,30 +1,30 @@
 :rocket: *Tethr HRMS release notes: v1.0.0 to v1.4.0*
 
-*v1.4.0 · Custom apply links* (1 Dec)
+*v1.4.0 · Custom apply links*
 • Job postings can use an outside apply form, such as a Google Form (those applications don't appear in the HRMS)
 • Postings now read *Published* or *Unpublished*
 
-*v1.3.0 · Job postings on tethrhq.com* (1 Dec)
+*v1.3.0 · Job postings on tethrhq.com*
 • Post roles straight from *Hiring → Job postings*
 • One switch shows a role on the tethrhq.com careers page
 
-*v1.2.1 · Stability fixes* (26 Nov)
+*v1.2.1 · Stability fixes*
 • Fixed requests failing when database connections ran out
 • Admin attendance now shows hours and minutes
 
-*v1.2.0 · Faster screens* (24 Nov)
+*v1.2.0 · Faster screens*
 • Screens you've visited appear instantly
 • The HRMS now lives at app.tethrhq.com
 
-*v1.1.1 · Profile card fix* (23 Nov)
+*v1.1.1 · Profile card fix*
 • Long emails stay inside the card, and finished probation shows *Completed*
 
-*v1.1.0 · Check-in and attendance* (18 Nov)
+*v1.1.0 · Check-in and attendance*
 • Check-in and check-out respond instantly
 • New attendance history with a 20-week activity grid
 • Fixed the live timer and the date sessions are filed under
 
-*v1.0.0 · Internal launch* (17 Nov)
+*v1.0.0 · Internal launch*
 • Password recovery and a password change at first sign-in
 • Live check-in card with a timer
 • Tighter access to national ID, health and salary details
