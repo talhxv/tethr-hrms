@@ -1,4 +1,10 @@
-:rocket: *Tethr HRMS release notes: v1.0.0 to v1.4.0*
+:rocket: *Tethr HRMS release notes: v1.0.0 to v1.5.0*
+
+*v1.5.0 · Website leads*
+• New *Leads* page for Tethr admins and HR, with the booked time and meeting link
+• Track each lead with a status and notes
+• Slack alerts for new leads and booked calls
+• Book a call enquiries now come into the HRMS instead of Notion
 
 *v1.4.0 · Custom apply links*
 • Job postings can use an outside apply form, such as a Google Form (those applications don't appear in the HRMS)

@@ -8,6 +8,7 @@ Major features and changes, newest first.
 
 | Version | Release |
 |---|---|
+| 1.5.0 | Website leads |
 | 1.4.0 | Custom apply links |
 | 1.3.0 | Job postings on tethrhq.com |
 | 1.2.1 | Stability fixes |
@@ -23,6 +24,22 @@ Major features and changes, newest first.
 | 0.1.0 | Workspaces and clients |
 
 ---
+
+## 1.5.0: Website leads
+
+### Added
+- A **Leads** page for Tethr admins and HR, showing who asked for a call on tethrhq.com: contact details, the enquiry, the booked time and the meeting link.
+- Lead follow-up with a status (New, Unverified, Call booked, Contacted, Closed) and notes.
+- Slack alerts for each new lead and each booked call.
+- A server-to-server endpoint the website uses to record leads.
+
+### Changed
+- Book a call enquiries can be stored in the HRMS instead of Notion. Leads already in Notion stay there.
+
+### Upgrade notes
+- Run migration `1793770000000-WebsiteLeads`.
+- Set `WEBSITE_LEADS_TOKEN` on the API and the same value as `HRMS_LEADS_TOKEN` on the website. Clearing the website value switches back to Notion.
+- Set `SLACK_WEBHOOK_URL` on the API to receive the alerts.
 
 ## 1.4.0: Custom apply links
 
