@@ -108,6 +108,10 @@ export class JobPostingView {
   @Field()
   listedOnWebsite!: boolean;
 
+  // The outside application form, when one replaces the HRMS form.
+  @Field(() => String, { nullable: true })
+  applyUrl!: string | null;
+
   // Minted on demand for a live posting (the request panel needs a link it can
   // copy after a reload); null when the posting is not published or the caller
   // did not ask for a fresh link.

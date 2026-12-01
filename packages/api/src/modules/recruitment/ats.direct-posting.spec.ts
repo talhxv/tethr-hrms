@@ -32,6 +32,7 @@ const content: JobPostingContent = {
   publishSalaryRange: true,
   listedOnWebsite: true,
   closesOn: null,
+  applyUrl: null,
 };
 
 const buildService = (options: {
@@ -89,6 +90,22 @@ const buildService = (options: {
 };
 
 describe('AtsService direct postings', () => {
+  it('stores a custom apply link, reading a bare address as https', async () => {
+    const { service, saved } = buildService();
+    await service.createDirectPosting({ ...content, applyUrl: ' forms.gle/abc123 ', publish: true });
+    expect(saved[0]).toMatchObject({ applyUrl: 'https://forms.gle/abc123' });
+  });
+
+  it.each(['javascript:alert(1)', 'mailto:jobs@example.com', 'not a link', 'apply'])(
+    'refuses %s as an apply link',
+    async (applyUrl) => {
+      const { service } = buildService();
+      await expect(
+        service.createDirectPosting({ ...content, applyUrl, publish: true }),
+      ).rejects.toThrow('web address');
+    },
+  );
+
   it('creates a live posting in the Tethr workspace with cleaned content', async () => {
     const { service, saved } = buildService();
     await service.createDirectPosting({ ...content, publish: true });

@@ -24,6 +24,7 @@ const JOB_POSTING_FIELDS = gql`
     salaryPeriod
     publishSalaryRange
     listedOnWebsite
+    applyUrl
     applyPath
   }
 `;

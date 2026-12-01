@@ -7,9 +7,10 @@ import { toCareersJob, type CareersJob } from './careers-feed.mapper';
 
 // GET /public/job-postings — the careers feed tethrhq.com reads. No login: it
 // lists only live postings in Tethr's workspace that are switched on for the
-// website, and only their advertised content. Each role carries a freshly
-// minted apply path (the HRMS application form, relative to the web app), so a
-// link the site shows never outlives the form token's lifetime by much.
+// website, and only their advertised content. A role with its own apply link
+// carries that; every other role carries a freshly minted apply path (the HRMS
+// application form, relative to the web app), so a link the site shows never
+// outlives the form token's lifetime by much.
 @Controller('public/job-postings')
 export class CareersFeedController {
   constructor(

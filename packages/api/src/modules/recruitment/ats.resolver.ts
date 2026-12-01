@@ -175,6 +175,7 @@ export class AtsResolver {
       publishSalaryRange: input.publishSalaryRange ?? true,
       listedOnWebsite: input.listedOnWebsite ?? true,
       closesOn: input.closesOn ?? null,
+      applyUrl: input.applyUrl ?? null,
       hireIntoOrganizationId: input.hireIntoOrganizationId
         ? toId<OrganizationId>(input.hireIntoOrganizationId)
         : null,
@@ -348,6 +349,7 @@ export class AtsResolver {
       salaryPeriod: posting.salaryPeriod,
       publishSalaryRange: posting.publishSalaryRange,
       listedOnWebsite: posting.listedOnWebsite,
+      applyUrl: posting.applyUrl,
       applyPath,
     };
   }

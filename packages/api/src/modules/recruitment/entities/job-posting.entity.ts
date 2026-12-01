@@ -79,6 +79,11 @@ export class JobPosting extends TenantScopedEntity {
   @Column({ type: 'boolean', default: false })
   listedOnWebsite!: boolean;
 
+  // An outside application form that replaces the HRMS one. Applications sent
+  // there do not reach the HRMS. Null means applicants use the HRMS form.
+  @Column({ type: 'varchar', length: 1000, nullable: true })
+  applyUrl!: string | null;
+
   @Column({ type: 'timestamptz', nullable: true })
   postedAt!: Date | null;
 

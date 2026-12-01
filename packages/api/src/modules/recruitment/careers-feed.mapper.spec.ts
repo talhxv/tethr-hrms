@@ -21,6 +21,7 @@ const posting = (overrides: Partial<JobPosting> = {}): JobPosting =>
     publishSalaryRange: true,
     postedAt: new Date('2026-12-01T09:00:00Z'),
     closesOn: null,
+    applyUrl: null,
     sourceHiringRequestId: 'request-1',
     sourceOrganizationId: 'client-org',
     ...overrides,
@@ -69,8 +70,16 @@ describe('toCareersJob', () => {
       compensation: '$1,000–$1,500 per month',
       postedAt: '2026-12-01T09:00:00.000Z',
       closesOn: null,
+      applyUrl: null,
       applyPath: '/apply/token',
     });
+  });
+
+  it('sends applicants to the posting’s own apply link instead of the HRMS form', () => {
+    const applyUrl = 'https://forms.gle/abc123';
+    const job = toCareersJob(posting({ applyUrl }), '/apply/token');
+    expect(job.applyUrl).toBe(applyUrl);
+    expect(job.applyPath).toBeNull();
   });
 
   it('never exposes the client or the request behind a posting', () => {

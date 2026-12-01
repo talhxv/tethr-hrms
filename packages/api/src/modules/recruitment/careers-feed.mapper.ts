@@ -22,6 +22,8 @@ export type CareersJob = {
   readonly compensation: string;
   readonly postedAt: string | null;
   readonly closesOn: string | null;
+  // At most one of these is set: an outside application form, or the HRMS one.
+  readonly applyUrl: string | null;
   readonly applyPath: string | null;
 };
 
@@ -74,5 +76,6 @@ export const toCareersJob = (posting: JobPosting, applyPath: string | null): Car
   compensation: formatCompensation(posting),
   postedAt: posting.postedAt ? posting.postedAt.toISOString() : null,
   closesOn: posting.closesOn,
-  applyPath,
+  applyUrl: posting.applyUrl,
+  applyPath: posting.applyUrl ? null : applyPath,
 });

@@ -70,6 +70,7 @@ type JobPostingRecord = {
   readonly salaryPeriod: JobSalaryPeriod | null;
   readonly publishSalaryRange: boolean;
   readonly listedOnWebsite: boolean;
+  readonly applyUrl: string | null;
   readonly applyPath: string | null;
 };
 
@@ -96,29 +97,30 @@ type PostingDraft = {
   publishSalaryRange: boolean;
   listedOnWebsite: boolean;
   closesOn: string;
+  applyUrl: string;
   hireIntoOrganizationId: string;
 };
 
 type PanelMode = { readonly kind: 'create' } | { readonly kind: 'edit'; readonly id: string };
 
-type PostingStatus = 'live' | 'closed' | 'notLive';
+type PostingStatus = 'published' | 'closed' | 'unpublished';
 
 const statusOf = (posting: JobPostingRecord, today: string): PostingStatus => {
-  if (!posting.isPublished) return 'notLive';
+  if (!posting.isPublished) return 'unpublished';
   if (posting.closesOn !== null && posting.closesOn < today) return 'closed';
-  return 'live';
+  return 'published';
 };
 
 const statusLabels: Record<PostingStatus, string> = {
-  live: 'Live',
+  published: 'Published',
   closed: 'Closed',
-  notLive: 'Not live',
+  unpublished: 'Unpublished',
 };
 
 const statusColors: Record<PostingStatus, MainColorName> = {
-  live: 'green',
+  published: 'green',
   closed: 'gray',
-  notLive: 'amber',
+  unpublished: 'amber',
 };
 
 const periodLabels: Record<JobSalaryPeriod, string> = {
@@ -144,6 +146,7 @@ const emptyDraft = (): PostingDraft => ({
   publishSalaryRange: true,
   listedOnWebsite: true,
   closesOn: '',
+  applyUrl: '',
   hireIntoOrganizationId: '',
 });
 
@@ -164,6 +167,7 @@ const draftFrom = (posting: JobPostingRecord): PostingDraft => ({
   publishSalaryRange: posting.publishSalaryRange,
   listedOnWebsite: posting.listedOnWebsite,
   closesOn: posting.closesOn ?? '',
+  applyUrl: posting.applyUrl ?? '',
   hireIntoOrganizationId: posting.sourceOrganizationId,
 });
 
@@ -198,6 +202,7 @@ const contentInput = (draft: PostingDraft) => ({
   publishSalaryRange: draft.publishSalaryRange,
   listedOnWebsite: draft.listedOnWebsite,
   closesOn: draft.closesOn || null,
+  applyUrl: draft.applyUrl.trim() || null,
 });
 
 export const JobPostingsPage = () => {
@@ -324,9 +329,9 @@ export const JobPostingsPage = () => {
 
   const onUnpublish = async (posting: JobPostingRecord): Promise<void> => {
     const confirmed = await confirm({
-      title: 'Take this posting down?',
+      title: 'Unpublish this posting?',
       body: 'It stops accepting applications and disappears from tethrhq.com. You can publish it again later.',
-      confirmLabel: 'Take down',
+      confirmLabel: 'Unpublish',
       tone: 'danger',
     });
     if (!confirmed) return;
@@ -336,8 +341,12 @@ export const JobPostingsPage = () => {
     });
   };
 
-  const applyLink = (posting: JobPostingRecord): string | null =>
-    posting.applyPath ? `${window.location.origin}${posting.applyPath}` : null;
+  // Only a published posting has a link to hand out.
+  const applyLink = (posting: JobPostingRecord): string | null => {
+    if (!posting.isPublished) return null;
+    if (posting.applyUrl) return posting.applyUrl;
+    return posting.applyPath ? `${window.location.origin}${posting.applyPath}` : null;
+  };
 
   const columns: readonly ColumnDefinition<JobPostingRecord>[] = [
     {
@@ -378,9 +387,9 @@ export const JobPostingsPage = () => {
       sortValue: (posting) => (posting.listedOnWebsite ? 1 : 0),
       render: (posting) =>
         posting.listedOnWebsite
-          ? statusOf(posting, today) === 'live'
+          ? statusOf(posting, today) === 'published'
             ? 'Listed'
-            : 'Listed when live'
+            : 'Listed when published'
           : 'Not listed',
     },
     {
@@ -546,6 +555,24 @@ export const JobPostingsPage = () => {
         />
       </FieldGroup>
 
+      <FieldGroup title="Applications">
+        <FieldRow
+          alwaysEditing
+          label="Custom apply link"
+          name="posting-apply-url"
+          onChange={(value) => patch({ applyUrl: value })}
+          placeholder="https://forms.gle/…"
+          spellCheck={false}
+          type="url"
+          value={draft.applyUrl}
+        />
+        <p className="page-subtitle">
+          {draft.applyUrl.trim() === ''
+            ? 'Leave blank to use the HRMS application form.'
+            : 'Applicants go to this link. Their applications won’t appear in the HRMS.'}
+        </p>
+      </FieldGroup>
+
       <FieldGroup title="Publishing">
         <FieldRow
           alwaysEditing
@@ -591,14 +618,14 @@ export const JobPostingsPage = () => {
     const link = applyLink(posting);
     return (
       <>
-        {status === 'live' ? (
+        {status === 'published' ? (
           <div className="record-list">
             <div className="record-item">
               <div>
                 <div className="employee-primary">
                   {posting.listedOnWebsite
-                    ? 'Live and listed on tethrhq.com'
-                    : 'Live, shared by link only'}
+                    ? 'Published and listed on tethrhq.com'
+                    : 'Published, shared by link only'}
                 </div>
                 {link ? <div className="employee-secondary"><code>{link}</code></div> : null}
               </div>
@@ -621,7 +648,7 @@ export const JobPostingsPage = () => {
               onClick={() => void onUnpublish(posting)}
               type="button"
             >
-              Take down
+              Unpublish
             </button>
           ) : posting.sourceHiringRequestId === null ? (
             <button
@@ -644,7 +671,7 @@ export const JobPostingsPage = () => {
               {copied ? 'Copied' : 'Copy apply link'}
             </button>
           ) : null}
-          {status === 'live' && posting.listedOnWebsite ? (
+          {status === 'published' && posting.listedOnWebsite ? (
             <a
               className="button button-secondary"
               href={`${CAREERS_PAGE_URL}/${posting.slug}`}
@@ -678,8 +705,8 @@ export const JobPostingsPage = () => {
               Job postings
             </h1>
             <p className="page-subtitle">
-              Post open roles here. Live roles switched on for the website appear on the tethrhq.com
-              careers page.
+              Post open roles here. Published roles switched on for the website appear on the
+              tethrhq.com careers page.
             </p>
           </div>
           <div className="page-actions">
@@ -721,7 +748,7 @@ export const JobPostingsPage = () => {
                 <EmptyState
                   icon={IconBriefcase}
                   title="No job postings yet"
-                  description="Post a role and it can go live on tethrhq.com straight away."
+                  description="Post a role and publish it to tethrhq.com straight away."
                   action={
                     <button className="button button-primary" onClick={startCreate} type="button">
                       <IconPlus aria-hidden="true" size={theme.icon.size.md} stroke={theme.icon.stroke.md} />

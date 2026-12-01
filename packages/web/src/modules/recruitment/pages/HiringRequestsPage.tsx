@@ -69,6 +69,7 @@ type PostingRecord = {
   readonly id: string;
   readonly title: string;
   readonly isPublished: boolean;
+  readonly applyUrl: string | null;
   readonly applyPath: string | null;
 };
 
@@ -569,6 +570,11 @@ export const HiringRequestsPage = () => {
       setPanelError(caught instanceof Error ? caught.message : 'Could not publish the request');
     }
   };
+
+  // A custom apply link set on the posting wins over the HRMS form.
+  const formPath = livePosting?.applyPath ?? applyLink;
+  const requestApplyLink =
+    livePosting?.applyUrl ?? (formPath ? `${window.location.origin}${formPath}` : null);
 
   const onUnpublish = async (): Promise<void> => {
     if (!livePosting) return;
@@ -1117,23 +1123,18 @@ export const HiringRequestsPage = () => {
                   <div className="field-label">Public application</div>
                   {livePosting?.isPublished ? (
                     <>
-                      <p>This posting is live and accepting applications.</p>
-                      {/* The link is re-minted on read, so it survives a reload. */}
-                      {livePosting.applyPath ?? applyLink ? (
+                      <p>This posting is published and accepting applications.</p>
+                      {/* The HRMS form link is re-minted on read, so it survives a reload. */}
+                      {requestApplyLink ? (
                         <p>
-                          Live link:{' '}
-                          <code>{`${window.location.origin}${livePosting.applyPath ?? applyLink}`}</code>
+                          Apply link: <code>{requestApplyLink}</code>
                         </p>
                       ) : null}
                       <div className="record-panel-actions">
-                        {livePosting.applyPath ?? applyLink ? (
+                        {requestApplyLink ? (
                           <button
                             className="button button-secondary"
-                            onClick={() =>
-                              void navigator.clipboard.writeText(
-                                `${window.location.origin}${livePosting.applyPath ?? applyLink}`,
-                              )
-                            }
+                            onClick={() => void navigator.clipboard.writeText(requestApplyLink)}
                             type="button"
                           >
                             Copy link

@@ -117,6 +117,7 @@ export type JobPostingContent = {
   readonly publishSalaryRange: boolean;
   readonly listedOnWebsite: boolean;
   readonly closesOn: string | null;
+  readonly applyUrl: string | null;
 };
 
 const MAX_LIST_ITEMS = 20;
@@ -132,6 +133,37 @@ const cleanList = (items: readonly string[], label: string): string[] => {
 const optionalText = (value: string | null | undefined, maxLength: number): string | null => {
   const trimmed = value?.trim();
   return trimmed ? trimmed.slice(0, maxLength) : null;
+};
+
+const MAX_APPLY_URL_LENGTH = 1000;
+
+// The careers page renders this as a link, so only web addresses are allowed.
+// A pasted address without a scheme ("forms.gle/abc") is read as https.
+const normalizeApplyUrl = (value: string | null): string | null => {
+  const trimmed = value?.trim() ?? '';
+  if (trimmed === '') return null;
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let url: URL | null = null;
+  try {
+    url = new URL(withScheme);
+  } catch {
+    url = null;
+  }
+  const isWebAddress =
+    url !== null &&
+    (url.protocol === 'https:' || url.protocol === 'http:') &&
+    url.hostname.includes('.') &&
+    !/\s/.test(trimmed);
+  if (!url || !isWebAddress) {
+    throw new ValidationFailedError(
+      'Enter the apply link as a web address, such as https://forms.gle/abc123',
+    );
+  }
+  // Rejected rather than clipped: a shortened link would point somewhere else.
+  if (url.href.length > MAX_APPLY_URL_LENGTH) {
+    throw new ValidationFailedError('The apply link is too long. Use the form’s short link');
+  }
+  return url.href;
 };
 
 const normalizePostingContent = (
@@ -171,6 +203,7 @@ const normalizePostingContent = (
     publishSalaryRange: input.publishSalaryRange,
     listedOnWebsite: input.listedOnWebsite,
     closesOn: input.closesOn,
+    applyUrl: normalizeApplyUrl(input.applyUrl),
   };
 };
 
@@ -191,6 +224,7 @@ const contentOf = (posting: JobPosting): JobPostingContent => ({
   publishSalaryRange: posting.publishSalaryRange,
   listedOnWebsite: posting.listedOnWebsite,
   closesOn: posting.closesOn,
+  applyUrl: posting.applyUrl,
 });
 
 const EMAIL_PATTERN =/^[^\s@]+@(?=[^\s@][^\s@]*\.[^\s@])[^\s@]+$/;
@@ -421,7 +455,11 @@ export class AtsService {
       action: 'update',
       resourceType: 'job_posting',
       resourceId: saved.id,
-      after: { title: saved.title, listedOnWebsite: saved.listedOnWebsite },
+      after: {
+        title: saved.title,
+        listedOnWebsite: saved.listedOnWebsite,
+        applyUrl: saved.applyUrl,
+      },
     });
     return saved;
   }

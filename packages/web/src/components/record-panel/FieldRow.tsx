@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from '
 
 import { prefersCoarsePointer } from '../form/pointer';
 
-export type RecordFieldType = 'text' | 'email' | 'tel' | 'number' | 'date' | 'select' | 'checkbox';
+export type RecordFieldType = 'text' | 'email' | 'tel' | 'url' | 'number' | 'date' | 'select' | 'checkbox';
 
 export type RecordFieldOption = {
   readonly value: string;

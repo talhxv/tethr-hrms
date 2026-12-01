@@ -186,6 +186,13 @@ class JobPostingContentInput {
   @IsOptional()
   @IsDateString()
   closesOn?: string | null;
+
+  // An outside application form. Null or blank uses the HRMS form.
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  applyUrl?: string | null;
 }
 
 @InputType()
