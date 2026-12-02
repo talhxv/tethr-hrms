@@ -3181,55 +3181,128 @@ button,
   min-height: 64px;
 }
 
-.automation-callback {
+/* ---------------------------------------------------------------------------
+   Settings → Automations: two cards (the workflow, the employers). Every change
+   saves on its own, so rows read as statements with an edit affordance rather
+   than a long form.
+   --------------------------------------------------------------------------- */
+.automation-page {
+  max-width: 720px;
+}
+
+.automation-notice:empty {
+  display: none;
+}
+
+.automation-card {
+  margin-bottom: var(--hrms-space-4);
+}
+
+.automation-card-head {
   display: flex;
-  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--hrms-space-4);
+  padding: var(--hrms-space-4) var(--hrms-space-5);
+}
+
+.automation-card-title {
+  margin: 0;
+  color: var(--hrms-color-text-primary);
+  font-size: var(--hrms-font-size-md);
+  font-weight: var(--hrms-font-weight-semi-bold);
+}
+
+.automation-card-hint {
+  margin: var(--hrms-space-1) 0 0;
+  color: var(--hrms-color-text-tertiary);
+  font-size: var(--hrms-font-size-sm);
+}
+
+.automation-switch-row {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--hrms-space-3);
+}
+
+.switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  flex-shrink: 0;
+  padding: 0;
+  background: var(--hrms-color-border-medium);
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background var(--hrms-animation-duration-fast) var(--hrms-animation-easing-out);
+}
+
+.switch[aria-checked="true"] {
+  background: var(--hrms-color-accent-accent9);
+}
+
+.switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.switch:focus-visible {
+  outline: 3px solid var(--hrms-color-border-blue);
+  outline-offset: 2px;
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  background: var(--hrms-color-background-primary);
+  border-radius: 999px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+  transition: transform var(--hrms-animation-duration-fast) var(--hrms-animation-easing-out);
+}
+
+.switch[aria-checked="true"] .switch-thumb {
+  transform: translateX(16px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .switch-thumb,
+  .automation-details-chevron {
+    transition: none;
+  }
+}
+
+.automation-row {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--hrms-space-3);
+  padding: var(--hrms-space-3) var(--hrms-space-5);
+  border-top: 1px solid var(--hrms-color-border-light);
+}
+
+.automation-row-label {
+  color: var(--hrms-color-text-secondary);
+  font-size: var(--hrms-font-size-sm);
+}
+
+.automation-row-value {
+  display: flex;
   align-items: center;
   gap: var(--hrms-space-2);
-}
-
-.automation-employers {
-  display: flex;
-  flex-direction: column;
-  gap: var(--hrms-space-3);
-  margin: 0;
-  padding: 0;
-  border: 0;
   min-width: 0;
 }
 
-.automation-employers > .field-hint {
-  margin: 0;
-}
-
-/* One row per employer: its name, then the three values, then a remove button. */
-.automation-employer-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(0, 0.7fr) minmax(0, 0.8fr) 32px;
-  gap: var(--hrms-space-2) var(--hrms-space-3);
-  align-items: center;
-}
-
-.automation-employer-row {
-  display: contents;
-}
-
-.automation-employer-head {
-  color: var(--hrms-color-text-tertiary);
-  font-size: var(--hrms-font-size-xs);
-  font-weight: var(--hrms-font-weight-medium);
-}
-
-.automation-employer-name {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--hrms-color-text-primary);
-  font-weight: var(--hrms-font-weight-medium);
-}
-
-.automation-employer-grid input,
-.automation-employer-add select {
+.automation-row-value input,
+.automation-editor input,
+.automation-editor select {
   height: 32px;
+  flex: 1;
   min-width: 0;
   padding: 0 var(--hrms-space-3);
   color: var(--hrms-color-text-primary);
@@ -3238,46 +3311,178 @@ button,
   border-radius: var(--hrms-radius-sm);
 }
 
-.automation-employer-grid input {
-  width: 100%;
-}
-
-.automation-employer-add select {
-  max-width: 100%;
-}
-
-.automation-employer-grid input:focus-visible,
-.automation-employer-add select:focus-visible {
+.automation-row-value input:focus-visible,
+.automation-editor input:focus-visible,
+.automation-editor select:focus-visible {
   outline: 3px solid var(--hrms-color-border-blue);
   outline-offset: 1px;
 }
 
-@media (max-width: 760px) {
-  .automation-employer-grid {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px;
-  }
-
-  .automation-employer-head {
-    display: none;
-  }
-
-  .automation-employer-name {
-    grid-column: 1 / -1;
-    margin-top: var(--hrms-space-2);
-  }
-
-  .automation-employer-row > input:first-of-type {
-    grid-column: 1 / -1;
-  }
-}
-
-.automation-callback code {
+.automation-url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--hrms-color-text-primary);
   font-family: var(--hrms-font-family-code);
   font-size: var(--hrms-font-size-xs);
-  padding: var(--hrms-space-1) var(--hrms-space-2);
-  background: var(--hrms-color-background-tertiary);
-  border-radius: var(--hrms-radius-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.automation-details {
+  border-top: 1px solid var(--hrms-color-border-light);
+}
+
+.automation-details summary {
+  display: flex;
+  align-items: center;
+  gap: var(--hrms-space-2);
+  padding: var(--hrms-space-3) var(--hrms-space-5);
+  color: var(--hrms-color-text-secondary);
+  font-size: var(--hrms-font-size-sm);
+  cursor: pointer;
+  list-style: none;
+}
+
+.automation-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.automation-details summary:hover {
+  color: var(--hrms-color-text-primary);
+}
+
+.automation-details-chevron {
+  transition: transform var(--hrms-animation-duration-fast) var(--hrms-animation-easing-out);
+}
+
+.automation-details[open] .automation-details-chevron {
+  transform: rotate(90deg);
+}
+
+.automation-details-body {
+  display: grid;
+  gap: var(--hrms-space-2);
+  padding: 0 var(--hrms-space-5) var(--hrms-space-4);
+}
+
+.automation-details-body .automation-card-hint {
+  margin: 0;
+}
+
+.automation-empty {
+  margin: 0;
+  padding: var(--hrms-space-4) var(--hrms-space-5);
+  color: var(--hrms-color-text-tertiary);
+  font-size: var(--hrms-font-size-sm);
+  border-top: 1px solid var(--hrms-color-border-light);
+}
+
+.automation-employer {
+  display: grid;
+  gap: var(--hrms-space-3);
+  padding: var(--hrms-space-3) var(--hrms-space-5);
+  border-top: 1px solid var(--hrms-color-border-light);
+}
+
+.automation-employer-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hrms-space-3);
+}
+
+.automation-employer-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.automation-employer-name {
+  color: var(--hrms-color-text-primary);
+  font-weight: var(--hrms-font-weight-medium);
+}
+
+.automation-employer-meta {
   overflow-wrap: anywhere;
+  color: var(--hrms-color-text-tertiary);
+  font-size: var(--hrms-font-size-sm);
+}
+
+.automation-employer-meta code,
+.automation-preview code {
+  color: var(--hrms-color-text-primary);
+  font-family: var(--hrms-font-family-code);
+  font-size: var(--hrms-font-size-xs);
+}
+
+.automation-warning {
+  color: var(--hrms-color-text-danger);
+}
+
+.automation-editor {
+  display: grid;
+  gap: var(--hrms-space-3);
+  padding: var(--hrms-space-3);
+  background: var(--hrms-color-background-secondary);
+  border: 1px solid var(--hrms-color-border-light);
+  border-radius: var(--hrms-radius-md);
+}
+
+.automation-editor input,
+.automation-editor select {
+  width: 100%;
+  background: var(--hrms-color-background-primary);
+}
+
+.automation-editor .field {
+  margin: 0;
+}
+
+.automation-editor-fields {
+  display: grid;
+  grid-template-columns: 120px 100px minmax(0, 1fr);
+  gap: var(--hrms-space-3);
+}
+
+.automation-preview {
+  margin: 0;
+  color: var(--hrms-color-text-secondary);
+  font-size: var(--hrms-font-size-sm);
+}
+
+.automation-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hrms-space-2);
+}
+
+.automation-editor-remove {
+  margin-left: auto;
+  color: var(--hrms-color-text-danger);
+}
+
+.automation-add {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .automation-card-head {
+    flex-direction: column;
+  }
+
+  .automation-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .automation-editor-fields {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .automation-editor-wide {
+    grid-column: 1 / -1;
+  }
 }
 
 .config-form {

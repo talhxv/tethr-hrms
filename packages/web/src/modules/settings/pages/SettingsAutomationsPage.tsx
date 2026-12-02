@@ -1,9 +1,9 @@
 import { useMutation } from '@apollo/client';
-import { IconCopy, IconLock, IconX } from '@tabler/icons-react';
+import { IconChevronRight, IconCopy, IconLock, IconPencil, IconPlus } from '@tabler/icons-react';
 import { useEffect, useState, type FormEvent } from 'react';
 
 import { useQuery } from '../../../app/apollo-hooks';
-import { StatusChip } from '../../../components/chip/StatusChip';
+import { useConfirm } from '../../../components/confirm/ConfirmProvider';
 import { EmptyState } from '../../../components/empty-state/EmptyState';
 import { useTheme } from '../../../providers/theme/useTheme';
 import { useAuth } from '../../auth/hooks/useAuth';
@@ -23,18 +23,16 @@ const apiOrigin = (): string => {
   }
 };
 
-type ClientLink = {
+type EmployerLink = {
   readonly organizationId: string;
   readonly clientId: string;
   readonly employeeIdCode: string | null;
   readonly nextEmployeeNumber: number | null;
 };
 
-type SeriesDraft = { readonly code: string; readonly next: string };
-
 type OnboardingAutomationSettings = {
   readonly webhookUrl: string | null;
-  readonly clientLinks: readonly ClientLink[];
+  readonly clientLinks: readonly EmployerLink[];
   readonly enabled: boolean;
   readonly secretConfigured: boolean;
   readonly callbackPath: string;
@@ -51,67 +49,65 @@ type ClientsData = {
   }[];
 };
 
-type EmployerRow = { readonly organizationId: string; readonly label: string };
+type Employer = { readonly organizationId: string; readonly label: string };
 
-const linksToMap = (links: readonly ClientLink[]): Record<string, string> =>
-  Object.fromEntries(links.map((link) => [link.organizationId, link.clientId]));
+type EmployerDraft = {
+  readonly organizationId: string;
+  readonly clientKey: string;
+  readonly prefix: string;
+  readonly startAt: string;
+};
 
-const linksToSeries = (links: readonly ClientLink[]): Record<string, SeriesDraft> =>
-  Object.fromEntries(
-    links
-      .filter((link) => link.employeeIdCode)
-      .map((link) => [
-        link.organizationId,
-        { code: link.employeeIdCode ?? '', next: String(link.nextEmployeeNumber ?? 1) },
-      ]),
-  );
+const PREFIX_PATTERN = /^[A-Z0-9]{2,6}$/;
 
-const sameSeries = (left: SeriesDraft | undefined, right: SeriesDraft | undefined): boolean =>
-  (left?.code ?? '').trim().toUpperCase() === (right?.code ?? '').trim().toUpperCase() &&
-  ((left?.code ?? '').trim() === '' || (left?.next ?? '1').trim() === (right?.next ?? '1').trim());
+// What a hire's ID looks like, e.g. TE-PWR-0013.
+const sampleId = (prefix: string, startAt: string): string =>
+  `TE-${prefix || '···'}-${String(Number.parseInt(startAt, 10) || 1).padStart(4, '0')}`;
+
+const toLinkInput = (link: EmployerLink) => ({
+  organizationId: link.organizationId,
+  clientId: link.clientId,
+  employeeIdCode: link.employeeIdCode,
+  nextEmployeeNumber: link.nextEmployeeNumber,
+});
 
 /**
- * Wires the workspace to the onboarding workflow (n8n): the webhook "Run
- * automation" posts to, an on/off switch, and the callback address the
- * workflow reports back to. The shared secret lives on the server only — this
- * page shows whether it is set, never its value.
+ * Connects the onboarding workflow: one switch, the workflow's address, and the
+ * employers it makes letters for, each with how its employee IDs are made.
+ * Every change saves on its own, so there is no page-wide Save to forget. The
+ * shared server key is never shown, only whether it is set.
  */
 export const SettingsAutomationsPage = () => {
   const { user } = useAuth();
   const { theme } = useTheme();
+  const confirm = useConfirm();
   const canManage = user?.roleKeys.includes('tethrAdmin') === true;
   const { data, loading } = useQuery<SettingsData>(ONBOARDING_AUTOMATION_SETTINGS_QUERY, {
     skip: !canManage,
   });
   const [save, { loading: saving }] = useMutation(UPDATE_ONBOARDING_AUTOMATION_SETTINGS_MUTATION, {
     refetchQueries: [{ query: ONBOARDING_AUTOMATION_SETTINGS_QUERY }],
+    awaitRefetchQueries: true,
   });
   const { data: clientsData } = useQuery<ClientsData>(CLIENTS_QUERY, { skip: !canManage });
   const settings = data?.onboardingAutomationSettings ?? null;
-  const [webhookUrl, setWebhookUrl] = useState('');
-  const [clientIds, setClientIds] = useState<Record<string, string>>({});
-  const [series, setSeries] = useState<Record<string, SeriesDraft>>({});
-  // Which employers have a row. Starts with the ones already set up; the
-  // others are added from the list below the table, so a long list of
-  // workspaces does not bury the few that matter.
-  const [shown, setShown] = useState<Record<string, boolean>>({});
-  const [enabled, setEnabled] = useState(false);
+
+  const [addressDraft, setAddressDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<EmployerDraft | null>(null);
+  const [isNew, setIsNew] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!settings) return;
-    setWebhookUrl(settings.webhookUrl ?? '');
-    setEnabled(settings.enabled);
-    setClientIds(linksToMap(settings.clientLinks));
-    setSeries(linksToSeries(settings.clientLinks));
-    setShown(Object.fromEntries(settings.clientLinks.map((link) => [link.organizationId, true])));
-  }, [settings]);
+    if (!notice) return undefined;
+    const timer = window.setTimeout(() => setNotice(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
-  // Every workspace a hire can be employed by: this one (internal hires) and
-  // each client's workspaces.
-  const employers: readonly EmployerRow[] = [
-    ...(user ? [{ organizationId: user.organizationId, label: 'This workspace (internal hires)' }] : []),
+  // Every workspace a hire can be employed by: this one and each client's.
+  const employers: readonly Employer[] = [
+    ...(user ? [{ organizationId: user.organizationId, label: 'Tethr' }] : []),
     ...(clientsData?.clients ?? []).flatMap((client) =>
       client.workspaces
         .filter((workspace) => workspace.id !== user?.organizationId)
@@ -124,84 +120,223 @@ export const SettingsAutomationsPage = () => {
         })),
     ),
   ];
-  const visibleEmployers = employers.filter((employer) => shown[employer.organizationId]);
-  const addableEmployers = employers.filter((employer) => !shown[employer.organizationId]);
-  // Taking an employer off the list clears its values, so saving removes them.
-  const removeEmployer = (organizationId: string): void => {
-    setShown((current) => ({ ...current, [organizationId]: false }));
-    setClientIds((current) => ({ ...current, [organizationId]: '' }));
-    setSeries((current) => {
-      const { [organizationId]: _removed, ...rest } = current;
-      return rest;
-    });
-  };
-  const savedClientIds = settings ? linksToMap(settings.clientLinks) : {};
-  const savedSeries = settings ? linksToSeries(settings.clientLinks) : {};
-  const clientIdsChanged = employers.some(
-    (employer) =>
-      (clientIds[employer.organizationId] ?? '').trim() !== (savedClientIds[employer.organizationId] ?? '') ||
-      !sameSeries(series[employer.organizationId], savedSeries[employer.organizationId]),
+  const labelOf = (organizationId: string): string =>
+    employers.find((employer) => employer.organizationId === organizationId)?.label ?? 'Unknown workspace';
+
+  const links = settings?.clientLinks ?? [];
+  const addable = employers.filter(
+    (employer) => !links.some((link) => link.organizationId === employer.organizationId),
   );
-
-  useEffect(() => {
-    if (!notice) return undefined;
-    const timer = window.setTimeout(() => setNotice(null), 2500);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
-
+  const webhookUrl = settings?.webhookUrl ?? null;
+  const canSwitchOn = Boolean(settings?.secretConfigured && webhookUrl);
   const callbackUrl = `${apiOrigin()}${settings?.callbackPath ?? '/automations/onboarding/callback'}`;
-  const dirty =
-    settings !== null &&
-    (webhookUrl.trim() !== (settings.webhookUrl ?? '') || enabled !== settings.enabled || clientIdsChanged);
 
-  const onSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault();
+  const persist = async (
+    changes: {
+      readonly webhookUrl?: string | null;
+      readonly enabled?: boolean;
+      readonly links?: readonly EmployerLink[];
+    },
+    message: string,
+  ): Promise<boolean> => {
+    if (!settings) return false;
     setError(null);
     try {
       await save({
         variables: {
           input: {
-            webhookUrl: webhookUrl.trim() || null,
-            enabled,
-            clientLinks: employers
-              .map((employer) => {
-                const draft = series[employer.organizationId];
-                const code = (draft?.code ?? '').trim();
-                return {
-                  organizationId: employer.organizationId,
-                  clientId: (clientIds[employer.organizationId] ?? '').trim(),
-                  employeeIdCode: code === '' ? null : code,
-                  nextEmployeeNumber: code === '' ? null : Number.parseInt(draft?.next ?? '1', 10) || 1,
-                };
-              })
-              .filter((link) => link.clientId !== '' || link.employeeIdCode !== null),
+            webhookUrl: changes.webhookUrl !== undefined ? changes.webhookUrl : settings.webhookUrl,
+            enabled: changes.enabled ?? settings.enabled,
+            clientLinks: (changes.links ?? settings.clientLinks).map(toLinkInput),
           },
         },
       });
-      setNotice('Automation settings saved.');
+      setNotice(message);
+      return true;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not save the automation settings.');
+      setError(cause instanceof Error ? cause.message : 'Could not save.');
+      return false;
     }
+  };
+
+  const onSaveAddress = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    const next = (addressDraft ?? '').trim();
+    // Clearing the address also switches automation off: it has nowhere to go.
+    const saved = await persist(
+      { webhookUrl: next || null, ...(next === '' ? { enabled: false } : {}) },
+      next ? 'Workflow address saved.' : 'Workflow address removed.',
+    );
+    if (saved) setAddressDraft(null);
+  };
+
+  const startEdit = (link: EmployerLink): void => {
+    setIsNew(false);
+    setError(null);
+    setDraft({
+      organizationId: link.organizationId,
+      clientKey: link.clientId,
+      prefix: link.employeeIdCode ?? '',
+      startAt: link.nextEmployeeNumber ? String(link.nextEmployeeNumber) : '1',
+    });
+  };
+
+  const startAdd = (): void => {
+    setIsNew(true);
+    setError(null);
+    setDraft({ organizationId: addable[0]?.organizationId ?? '', clientKey: '', prefix: '', startAt: '1' });
+  };
+
+  const draftProblem = (value: EmployerDraft): string | null => {
+    if (!value.organizationId) return 'Choose an employer.';
+    if (!PREFIX_PATTERN.test(value.prefix)) return 'The ID prefix is 2 to 6 letters or digits, like PWR.';
+    if (!(Number.parseInt(value.startAt, 10) >= 1)) return 'Start at a number from 1 up.';
+    if (
+      links.some(
+        (link) =>
+          link.organizationId !== value.organizationId &&
+          (link.employeeIdCode ?? '').toUpperCase() === value.prefix,
+      )
+    ) {
+      return `${value.prefix} is already used by another employer.`;
+    }
+    return null;
+  };
+
+  const onSaveEmployer = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    if (!draft) return;
+    const problem = draftProblem(draft);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    const updated: EmployerLink = {
+      organizationId: draft.organizationId,
+      clientId: draft.clientKey.trim(),
+      employeeIdCode: draft.prefix,
+      nextEmployeeNumber: Number.parseInt(draft.startAt, 10),
+    };
+    const next = [...links.filter((link) => link.organizationId !== draft.organizationId), updated];
+    if (await persist({ links: next }, `${labelOf(draft.organizationId)} saved.`)) setDraft(null);
+  };
+
+  const onRemoveEmployer = async (organizationId: string): Promise<void> => {
+    const confirmed = await confirm({
+      title: `Remove ${labelOf(organizationId)}?`,
+      body: 'Its hires will be stopped before any letters are made, until you add it again.',
+      confirmLabel: 'Remove',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    const next = links.filter((link) => link.organizationId !== organizationId);
+    if (await persist({ links: next }, `${labelOf(organizationId)} removed.`)) setDraft(null);
   };
 
   const onCopyCallback = async (): Promise<void> => {
     try {
       await navigator.clipboard.writeText(callbackUrl);
-      setNotice('Callback address copied.');
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      setError('Could not copy — select the address and copy it by hand.');
+      setError('Could not copy. Select the address and copy it by hand.');
     }
   };
 
+  const renderEditor = (value: EmployerDraft) => (
+    <form className="automation-editor" onSubmit={(event) => void onSaveEmployer(event)}>
+      {isNew ? (
+        <div className="field">
+          <label htmlFor="automation-employer">Employer</label>
+          <select
+            id="automation-employer"
+            name="automation-employer"
+            value={value.organizationId}
+            onChange={(event) => setDraft({ ...value, organizationId: event.target.value })}
+          >
+            {addable.map((employer) => (
+              <option key={employer.organizationId} value={employer.organizationId}>
+                {employer.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+      <div className="automation-editor-fields">
+        <div className="field">
+          <label htmlFor="automation-prefix">ID prefix</label>
+          <input
+            autoCapitalize="characters"
+            autoComplete="off"
+            id="automation-prefix"
+            maxLength={6}
+            name="automation-prefix"
+            placeholder="PWR"
+            spellCheck={false}
+            value={value.prefix}
+            onChange={(event) =>
+              setDraft({ ...value, prefix: event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') })
+            }
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="automation-start">Start at</label>
+          <input
+            autoComplete="off"
+            id="automation-start"
+            inputMode="numeric"
+            name="automation-start"
+            spellCheck={false}
+            value={value.startAt}
+            onChange={(event) => setDraft({ ...value, startAt: event.target.value.replace(/\D/g, '') })}
+          />
+        </div>
+        <div className="field automation-editor-wide">
+          <label htmlFor="automation-client-key">Client key</label>
+          <input
+            autoComplete="off"
+            id="automation-client-key"
+            name="automation-client-key"
+            placeholder="From the workflow team"
+            spellCheck={false}
+            value={value.clientKey}
+            onChange={(event) => setDraft({ ...value, clientKey: event.target.value })}
+          />
+        </div>
+      </div>
+      <p className="automation-preview">
+        New hires get <code>{sampleId(value.prefix, value.startAt)}</code>, then the next number up.
+      </p>
+      <div className="automation-editor-actions">
+        <button className="button button-primary" disabled={saving} type="submit">
+          {saving ? 'Saving…' : isNew ? 'Add employer' : 'Save'}
+        </button>
+        <button className="button button-secondary" type="button" onClick={() => setDraft(null)}>
+          Cancel
+        </button>
+        {!isNew ? (
+          <button
+            className="button button-secondary automation-editor-remove"
+            disabled={saving}
+            type="button"
+            onClick={() => void onRemoveEmployer(value.organizationId)}
+          >
+            Remove
+          </button>
+        ) : null}
+      </div>
+    </form>
+  );
+
   return (
     <main className="page-frame page-frame-single">
-      <div className="employees-content">
+      <div className="employees-content automation-page">
         <header className="page-header">
           <div>
             <h2 className="page-title">Automations</h2>
             <p className="page-subtitle">
-              Connect the onboarding workflow that drafts offer letters in Gmail and makes
-              contracts and salary account letters in Google Drive.
+              Let the onboarding workflow draft offer letters and make contracts and bank letters for
+              new hires.
             </p>
           </div>
         </header>
@@ -211,11 +346,9 @@ export const SettingsAutomationsPage = () => {
             {error}
           </p>
         ) : null}
-        {notice ? (
-          <p className="form-success" role="status">
-            {notice}
-          </p>
-        ) : null}
+        <p aria-live="polite" className="form-success automation-notice" role="status">
+          {notice ?? ''}
+        </p>
 
         {!canManage ? (
           <EmptyState
@@ -223,187 +356,188 @@ export const SettingsAutomationsPage = () => {
             icon={IconLock}
             title="Admins only"
           />
+        ) : loading || !settings ? (
+          <p className="page-subtitle">Loading…</p>
         ) : (
-          <section
-            aria-labelledby="onboarding-automation-title"
-            className="table-shell settings-section-narrow"
-          >
-            <div className="table-title-row">
-              <div className="table-title" id="onboarding-automation-title">
-                Onboarding workflow
-              </div>
-              {settings ? (
-                <StatusChip
-                  color={settings.ready ? 'green' : 'gray'}
-                  label={settings.ready ? 'Connected' : 'Not running'}
-                />
-              ) : null}
-            </div>
-            <form className="settings-section-body config-form" onSubmit={(event) => void onSubmit(event)}>
-              {loading ? <p className="page-subtitle">Loading…</p> : null}
-              {settings && !settings.secretConfigured ? (
-                <p className="auth-error" role="status">
-                  The server has no shared secret yet (ONBOARDING_AUTOMATION_SECRET). Ask whoever
-                  runs the API to set it; until then runs stay off.
-                </p>
-              ) : null}
-
-              <div className="field">
-                <label htmlFor="onboarding-webhook-url">Webhook URL</label>
-                <input
-                  autoComplete="off"
-                  id="onboarding-webhook-url"
-                  inputMode="url"
-                  name="onboarding-webhook-url"
-                  placeholder="https://n8n.example.com/webhook/…"
-                  spellCheck={false}
-                  type="url"
-                  value={webhookUrl}
-                  onChange={(event) => setWebhookUrl(event.target.value)}
-                />
-                <p className="field-hint">
-                  The production URL of the n8n Webhook node. “Run automation” posts each run here.
-                </p>
-              </div>
-
-              <label className="checkbox-field">
-                <input
-                  checked={enabled}
-                  name="onboarding-automation-enabled"
-                  type="checkbox"
-                  onChange={(event) => setEnabled(event.target.checked)}
-                />
-                Turn on “Run automation” for this workspace
-              </label>
-
-              <fieldset className="automation-employers">
-                <legend className="field-label">Employers</legend>
-                <p className="field-hint">
-                  Tell the workflow which client each employer is, and how its employee IDs start. A hire
-                  whose employer is missing here is stopped with a message instead of the workflow
-                  stopping without a word.
-                </p>
-                <p className="field-hint">
-                  Employee IDs are made automatically, like the Notion sheet’s: TE, the employer’s code,
-                  then a number, for example TE-PWR-0013. After the first hire the number carries on from
-                  the highest one in use.
-                </p>
-
-                {visibleEmployers.length > 0 ? (
-                  <div className="automation-employer-grid">
-                    <span className="automation-employer-head">Employer</span>
-                    <span className="automation-employer-head">Workflow client id</span>
-                    <span className="automation-employer-head">ID code</span>
-                    <span className="automation-employer-head">First number</span>
-                    <span aria-hidden="true" />
-                    {visibleEmployers.map((employer) => (
-                      <div className="automation-employer-row" key={employer.organizationId}>
-                        <span className="automation-employer-name">{employer.label}</span>
-                        <input
-                          aria-label={`${employer.label}: workflow client id`}
-                          autoComplete="off"
-                          name={`workflow-client-${employer.organizationId}`}
-                          spellCheck={false}
-                          value={clientIds[employer.organizationId] ?? ''}
-                          onChange={(event) => {
-                            const next = event.target.value;
-                            setClientIds((current) => ({ ...current, [employer.organizationId]: next }));
-                          }}
-                        />
-                        <input
-                          aria-label={`${employer.label}: employee ID code`}
-                          autoCapitalize="characters"
-                          autoComplete="off"
-                          maxLength={6}
-                          name={`employee-id-code-${employer.organizationId}`}
-                          spellCheck={false}
-                          value={series[employer.organizationId]?.code ?? ''}
-                          onChange={(event) => {
-                            const code = event.target.value.toUpperCase();
-                            setSeries((current) => ({
-                              ...current,
-                              [employer.organizationId]: { code, next: current[employer.organizationId]?.next ?? '1' },
-                            }));
-                          }}
-                        />
-                        <input
-                          aria-label={`${employer.label}: first employee number`}
-                          autoComplete="off"
-                          inputMode="numeric"
-                          name={`employee-id-next-${employer.organizationId}`}
-                          spellCheck={false}
-                          value={series[employer.organizationId]?.next ?? ''}
-                          onChange={(event) => {
-                            const next = event.target.value.replace(/\D/g, '');
-                            setSeries((current) => ({
-                              ...current,
-                              [employer.organizationId]: { code: current[employer.organizationId]?.code ?? '', next },
-                            }));
-                          }}
-                        />
-                        <button
-                          aria-label={`Remove ${employer.label}`}
-                          className="icon-button"
-                          type="button"
-                          onClick={() => removeEmployer(employer.organizationId)}
-                        >
-                          <IconX aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="field-hint">No employers added yet.</p>
-                )}
-
-                {addableEmployers.length > 0 ? (
-                  <div className="automation-employer-add">
-                    <select
-                      aria-label="Add an employer"
-                      name="add-employer"
-                      value=""
-                      onChange={(event) => {
-                        const organizationId = event.target.value;
-                        if (organizationId !== '') setShown((current) => ({ ...current, [organizationId]: true }));
-                      }}
-                    >
-                      <option value="">Add an employer…</option>
-                      {addableEmployers.map((employer) => (
-                        <option key={employer.organizationId} value={employer.organizationId}>
-                          {employer.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ) : null}
-              </fieldset>
-
-              <div className="field">
-                <span className="field-label">Callback address</span>
-                <div className="automation-callback">
-                  <code>{callbackUrl}</code>
+          <>
+            <section aria-labelledby="automation-workflow-title" className="table-shell automation-card">
+              <div className="automation-card-head">
+                <div>
+                  <h3 className="automation-card-title" id="automation-workflow-title">
+                    Onboarding workflow
+                  </h3>
+                  <p className="automation-card-hint">
+                    {settings.ready
+                      ? 'On. HR runs each onboarding step from a hire’s page.'
+                      : canSwitchOn
+                        ? 'Off. Switch it on once the workflow team is ready.'
+                        : !settings.secretConfigured
+                          ? 'Waiting for the server key. Whoever runs the API adds it.'
+                          : 'Add the workflow address below to switch it on.'}
+                  </p>
+                </div>
+                <div className="automation-switch-row">
                   <button
-                    className="button button-secondary"
+                    aria-checked={settings.enabled}
+                    aria-label="Run the onboarding workflow"
+                    className="switch"
+                    disabled={saving || (!settings.enabled && !canSwitchOn)}
+                    role="switch"
                     type="button"
-                    onClick={() => void onCopyCallback()}
+                    onClick={() =>
+                      void persist(
+                        { enabled: !settings.enabled },
+                        settings.enabled ? 'Automation switched off.' : 'Automation switched on.',
+                      )
+                    }
                   >
-                    <IconCopy aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
-                    Copy
+                    <span className="switch-thumb" />
                   </button>
                 </div>
-                <p className="field-hint">
-                  The workflow POSTs its result here with the shared secret as a bearer token. Every
-                  run also carries this address in its payload.
-                </p>
               </div>
 
-              <div>
-                <button className="button button-primary" disabled={!dirty || saving} type="submit">
-                  {saving ? 'Saving…' : 'Save'}
-                </button>
+              <div className="automation-row">
+                <span className="automation-row-label">Workflow address</span>
+                {addressDraft === null && webhookUrl ? (
+                  <div className="automation-row-value">
+                    <span className="automation-url" title={webhookUrl}>
+                      {webhookUrl}
+                    </span>
+                    <button
+                      className="button button-secondary"
+                      type="button"
+                      onClick={() => setAddressDraft(webhookUrl)}
+                    >
+                      Change
+                    </button>
+                  </div>
+                ) : (
+                  <form className="automation-row-value" onSubmit={(event) => void onSaveAddress(event)}>
+                    <input
+                      aria-label="Workflow address"
+                      autoComplete="off"
+                      inputMode="url"
+                      name="workflow-address"
+                      placeholder="Paste the address from the workflow team"
+                      spellCheck={false}
+                      type="url"
+                      value={addressDraft ?? ''}
+                      onChange={(event) => setAddressDraft(event.target.value)}
+                    />
+                    <button className="button button-primary" disabled={saving} type="submit">
+                      Save
+                    </button>
+                    {webhookUrl ? (
+                      <button
+                        className="button button-secondary"
+                        type="button"
+                        onClick={() => setAddressDraft(null)}
+                      >
+                        Cancel
+                      </button>
+                    ) : null}
+                  </form>
+                )}
               </div>
-            </form>
-          </section>
+
+              <details className="automation-details">
+                <summary>
+                  <IconChevronRight
+                    aria-hidden="true"
+                    className="automation-details-chevron"
+                    size={theme.icon.size.sm}
+                    stroke={theme.icon.stroke.sm}
+                  />
+                  Details for the workflow team
+                </summary>
+                <div className="automation-details-body">
+                  <p className="automation-card-hint">
+                    When a step finishes, the workflow reports back to this address, signed with the
+                    server key.
+                  </p>
+                  <div className="automation-row-value">
+                    <code className="automation-url">{callbackUrl}</code>
+                    <button
+                      className="button button-secondary"
+                      type="button"
+                      onClick={() => void onCopyCallback()}
+                    >
+                      <IconCopy aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
+                      {copied ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                </div>
+              </details>
+            </section>
+
+            <section aria-labelledby="automation-employers-title" className="table-shell automation-card">
+              <div className="automation-card-head">
+                <div>
+                  <h3 className="automation-card-title" id="automation-employers-title">
+                    Employers
+                  </h3>
+                  <p className="automation-card-hint">
+                    Who new hires work for. Each employer gets its own employee ID series.
+                  </p>
+                </div>
+                {addable.length > 0 && !(draft && isNew) ? (
+                  <button className="button button-secondary automation-add" type="button" onClick={startAdd}>
+                    <IconPlus aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
+                    Add employer
+                  </button>
+                ) : null}
+              </div>
+
+              {draft && isNew ? <div className="automation-employer">{renderEditor(draft)}</div> : null}
+
+              {links.length === 0 && !(draft && isNew) ? (
+                <p className="automation-empty">
+                  No employers yet. Add the companies your hires work for, starting with Tethr.
+                </p>
+              ) : null}
+
+              {links.map((link) => (
+                <div className="automation-employer" key={link.organizationId}>
+                  {draft && !isNew && draft.organizationId === link.organizationId ? (
+                    <>
+                      <span className="automation-employer-name">{labelOf(link.organizationId)}</span>
+                      {renderEditor(draft)}
+                    </>
+                  ) : (
+                    <div className="automation-employer-summary">
+                      <div className="automation-employer-text">
+                        <span className="automation-employer-name">{labelOf(link.organizationId)}</span>
+                        <span className="automation-employer-meta">
+                          {link.employeeIdCode ? (
+                            <>
+                              IDs from{' '}
+                              <code>{sampleId(link.employeeIdCode, String(link.nextEmployeeNumber ?? 1))}</code>
+                            </>
+                          ) : (
+                            <span className="automation-warning">No ID prefix yet</span>
+                          )}
+                          <span aria-hidden="true"> · </span>
+                          {link.clientId ? (
+                            <>Client key {link.clientId}</>
+                          ) : (
+                            <span className="automation-warning">No client key yet</span>
+                          )}
+                        </span>
+                      </div>
+                      <button
+                        aria-label={`Edit ${labelOf(link.organizationId)}`}
+                        className="icon-button"
+                        type="button"
+                        onClick={() => startEdit(link)}
+                      >
+                        <IconPencil aria-hidden="true" size={theme.icon.size.md} stroke={theme.icon.stroke.md} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </section>
+          </>
         )}
       </div>
     </main>
