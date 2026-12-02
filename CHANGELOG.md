@@ -8,6 +8,7 @@ Major features and changes, newest first.
 
 | Version | Release |
 |---|---|
+| 1.6.0 | Pre-hire onboarding |
 | 1.5.0 | Website leads |
 | 1.4.0 | Custom apply links |
 | 1.3.0 | Job postings on tethrhq.com |
@@ -24,6 +25,28 @@ Major features and changes, newest first.
 | 0.1.0 | Workspaces and clients |
 
 ---
+
+## 1.6.0: Pre-hire onboarding
+
+### Added
+- A portal for new hires: they accept their offer, fill in their onboarding details and sign their contract online.
+- An onboarding view on each candidate with an offer: a progress bar from offer to employee, the next step with its button, the documents with links, and an activity timeline.
+- The onboarding workflow (n8n) now runs from the HRMS: it drafts the offer letter in Gmail, and one step makes the contract, NDA and salary account letter.
+- A Slack message with links to the contract, NDA and salary letter once they're made, so the HR manager can review them.
+- Employee IDs are made automatically for each employer, for example `TE-PWR-0013`.
+- **Settings → Automations** to connect the workflow and set up employers: an on/off switch, the workflow address, and each employer's client key, ID prefix and starting number.
+
+### Changed
+- HR no longer types in Employee IDs.
+- The portal no longer links to an offer letter, since the letter is an email.
+
+### Fixed
+- Settings → Automations shows an error when the settings can't load, instead of loading forever.
+
+### Upgrade notes
+- Run migrations `1793730000000-PreHireOnboarding` and `1793740000000-OnboardingWorkflowFit`.
+- Set `ONBOARDING_AUTOMATION_SECRET`, `PUBLIC_API_URL` and `PUBLIC_APP_URL` on the API (runtime only).
+- Keep `DATABASE_SYNCHRONIZE` off in production.
 
 ## 1.5.0: Website leads
 

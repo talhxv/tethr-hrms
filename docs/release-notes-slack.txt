@@ -1,4 +1,11 @@
-:rocket: *Tethr HRMS release notes: v1.0.0 to v1.5.0*
+:rocket: *Tethr HRMS release notes: v1.0.0 to v1.6.0*
+
+*v1.6.0 · Pre-hire onboarding*
+• New hires accept their offer, fill in their details and sign their contract in their own portal
+• Each candidate's onboarding shows a progress bar, the next step and their documents
+• One click makes the contract, NDA and salary letter, and Slack posts the links for review
+• Employee IDs are made automatically (TE-PWR-0013)
+• New *Settings → Automations* page to connect the workflow and set up employers
 
 *v1.5.0 · Website leads*
 • New *Leads* page for Tethr admins and HR, with the booked time and meeting link
