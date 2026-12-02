@@ -90,6 +90,7 @@ export const DOMAIN_EVENT_NAMES = [
   'invoice.issued',
   'onboarding.automationRequested',
   'onboarding.offerResponded',
+  'onboarding.documentsReady',
 ] as const;
 
 export type DomainEventName = (typeof DOMAIN_EVENT_NAMES)[number];
@@ -312,6 +313,22 @@ export type DomainEventPayloads = {
     readonly onboardingAutomationRunId: OnboardingAutomationRunId;
     readonly onboardingCaseId: OnboardingCaseId;
     readonly step: OnboardingAutomationStep;
+  };
+  // The workflow finished the contract step: the contract, the NDA and the
+  // salary letter are in Drive and waiting for HR's review. The links are
+  // snapshots of what was filed, so the Slack notice needs no second lookup.
+  // salaryLetterUrl is null when no letter was needed (see `note`).
+  'onboarding.documentsReady': {
+    readonly onboardingCaseId: OnboardingCaseId;
+    readonly onboardingAutomationRunId: OnboardingAutomationRunId;
+    readonly candidateName: string;
+    readonly employerName: string;
+    readonly jobTitle: string;
+    readonly contractUrl: string | null;
+    readonly ndaUrl: string | null;
+    readonly salaryLetterUrl: string | null;
+    readonly documentsFolderUrl: string | null;
+    readonly note: string | null;
   };
   // The candidate accepted or declined in the pre-hire portal. Published in
   // the employer's workspace; the hiring side settles the offer from it.

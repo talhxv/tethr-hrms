@@ -84,6 +84,9 @@ export const ONBOARDING_FOR_OFFER_QUERY = gql`
       documentsFolderUrl
       inviteUrl
       automationReady
+      monthlySalaryUsd
+      monthlySalaryPkr
+      inviteEmailAvailable
       runs {
         id
         step
@@ -121,9 +124,18 @@ export const EXTEND_PRE_HIRE_OFFER_MUTATION = gql`
   }
 `;
 
-export const SET_ONBOARDING_EMPLOYEE_NUMBER_MUTATION = gql`
-  mutation SetOnboardingEmployeeNumber($input: SetOnboardingEmployeeNumberInput!) {
-    setOnboardingEmployeeNumber(input: $input)
+export const SET_ONBOARDING_SALARIES_MUTATION = gql`
+  mutation SetOnboardingSalaries($input: SetOnboardingSalariesInput!) {
+    setOnboardingSalaries(input: $input)
+  }
+`;
+
+export const EMAIL_PRE_HIRE_INVITE_MUTATION = gql`
+  mutation EmailPreHireInvite($offerId: ID!) {
+    emailPreHireInvite(offerId: $offerId) {
+      sentTo
+      expiresAt
+    }
   }
 `;
 
@@ -149,6 +161,12 @@ export const ONBOARDING_AUTOMATION_SETTINGS_QUERY = gql`
       secretConfigured
       callbackPath
       ready
+      clientLinks {
+        organizationId
+        clientId
+        employeeIdCode
+        nextEmployeeNumber
+      }
     }
   }
 `;
@@ -161,6 +179,12 @@ export const UPDATE_ONBOARDING_AUTOMATION_SETTINGS_MUTATION = gql`
       secretConfigured
       callbackPath
       ready
+      clientLinks {
+        organizationId
+        clientId
+        employeeIdCode
+        nextEmployeeNumber
+      }
     }
   }
 `;

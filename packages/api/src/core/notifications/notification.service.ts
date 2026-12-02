@@ -36,11 +36,15 @@ export type SendSlackInput = {
 export class NotificationService {
   private readonly logger = new Logger(NotificationService.name);
   private readonly emailTransport: EmailTransport;
+  // True when email really leaves the server (Resend configured); false when
+  // the logger transport only records the intent.
+  readonly emailDelivers: boolean;
   private readonly slackTransport: SlackTransport;
 
   constructor(config: ConfigService) {
     const apiKey = config.get('RESEND_API_KEY');
     const from = config.get('EMAIL_FROM');
+    this.emailDelivers = Boolean(apiKey && from);
     this.emailTransport =
       apiKey && from ? new ResendEmailTransport(apiKey, from) : new LoggerEmailTransport();
 

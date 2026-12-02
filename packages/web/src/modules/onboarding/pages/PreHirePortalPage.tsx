@@ -1,7 +1,10 @@
 import { useMutation } from '@apollo/client';
-import { formatDate, formatMoney } from '@hrms/shared';
+import { formatDate } from '@hrms/shared';
 import {
+  IconArrowRight,
   IconCheck,
+  IconCircle,
+  IconClock,
   IconExternalLink,
   IconFileText,
   IconLogout,
@@ -14,6 +17,8 @@ import { useQuery } from '../../../app/apollo-hooks';
 import { useConfirm } from '../../../components/confirm/ConfirmProvider';
 import { useTheme } from '../../../providers/theme/useTheme';
 import { useAuth } from '../../auth/hooks/useAuth';
+import { ObjectiveMarker } from '../components/ObjectiveMarker';
+import { PreHireIntro, introSeen } from '../components/PreHireIntro';
 import {
   MY_PRE_HIRE_ONBOARDING_QUERY,
   RESPOND_TO_OFFER_MUTATION,
@@ -32,8 +37,51 @@ import {
 type MyOnboardingData = { readonly myPreHireOnboarding: PreHireOnboarding };
 
 const POLL_MS = 4000;
+const HR_EMAIL = 'hr@tethrhq.com';
 
 type StepState = 'done' | 'current' | 'upcoming';
+
+// Where the hire is: whose move it is, and what the next-step card shows.
+type Stage = 'offer' | 'form' | 'preparing' | 'sign' | 'ready' | 'active';
+
+const STEP_NAMES = ['Accept your offer', 'Fill in your details', 'Sign your contract and NDA', 'Ready for day one'] as const;
+const STEP_SHORT = ['Offer', 'Details', 'Contract', 'Day one'] as const;
+
+const stageOf = (onboarding: PreHireOnboarding): Stage => {
+  if (onboarding.status === 'active') return 'active';
+  if (onboarding.status !== 'accepted') return 'offer';
+  if (!onboarding.formSubmittedAt) return 'form';
+  if (!onboarding.contractSignedAt) return onboarding.contractUrl ? 'sign' : 'preparing';
+  return 'ready';
+};
+
+const doneCount: Record<Stage, number> = { offer: 0, form: 1, preparing: 2, sign: 2, ready: 3, active: 4 };
+const waitingStages: ReadonlySet<Stage> = new Set<Stage>(['preparing', 'ready']);
+
+// Dates arrive as YYYY-MM-DD; read them as local calendar days.
+const localDay = (value: string): Date => {
+  const [year, month, day] = value.slice(0, 10).split('-').map(Number);
+  return new Date(year ?? 1970, (month ?? 1) - 1, day ?? 1);
+};
+
+const daysUntil = (value: string): number => {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((localDay(value).getTime() - today.getTime()) / 86_400_000);
+};
+
+const countdownLabel = (days: number): string => {
+  if (days > 1) return `In ${days} days`;
+  if (days === 1) return 'Tomorrow';
+  if (days === 0) return 'Today';
+  return 'Started';
+};
+
+const longDate = (value: string): string =>
+  localDay(value).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+
+const shortDate = (value: string): string =>
+  new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
 /** The restricted surface a pre-hire signs in to: their own layout, no app chrome. */
 export const PreHireLayout = ({
@@ -74,34 +122,6 @@ export const PreHireLayout = ({
   );
 };
 
-const Step = ({
-  number,
-  title,
-  state,
-  summary,
-  children,
-}: {
-  readonly number: number;
-  readonly title: string;
-  readonly state: StepState;
-  readonly summary?: string | null;
-  readonly children?: ReactNode;
-}) => {
-  const { theme } = useTheme();
-  return (
-    <section className={`prehire-step is-${state}`} aria-current={state === 'current' ? 'step' : undefined}>
-      <div className="prehire-step-marker" aria-hidden="true">
-        {state === 'done' ? <IconCheck size={theme.icon.size.sm} stroke={theme.icon.stroke.lg} /> : number}
-      </div>
-      <div className="prehire-step-body">
-        <h2 className="prehire-step-title">{title}</h2>
-        {summary ? <p className="prehire-step-summary">{summary}</p> : null}
-        {state === 'current' && children ? <div className="prehire-step-content">{children}</div> : null}
-      </div>
-    </section>
-  );
-};
-
 const SignatureField = ({
   id,
   expectedName,
@@ -113,7 +133,7 @@ const SignatureField = ({
   readonly value: string;
   readonly onChange: (value: string) => void;
 }) => (
-  <div className="field">
+  <div className="field portal-signature">
     <label htmlFor={id}>Type your full name to sign</label>
     <input
       autoComplete="name"
@@ -128,10 +148,15 @@ const SignatureField = ({
   </div>
 );
 
+const Eyebrow = ({ tone, children }: { readonly tone: 'waiting' | 'done'; readonly children: ReactNode }) => (
+  <span className={`portal-eyebrow is-${tone}`}>{children}</span>
+);
+
 /**
- * The pre-hire portal: the offer to accept, the onboarding form, the contract
- * to sign, then a wait for Tethr to switch on the full account. Each step
- * unlocks the next; finished steps collapse to a one-line summary.
+ * The pre-hire portal: the dashboard a new hire sees before they are fully
+ * onboarded. One next step at a time, what Tethr is doing while it is not
+ * their turn, and their documents and offer at the side. The first visit
+ * opens with a short welcome intro.
  */
 export const PreHirePortalPage = () => {
   const { theme } = useTheme();
@@ -146,6 +171,8 @@ export const PreHirePortalPage = () => {
   const [offerName, setOfferName] = useState('');
   const [contractName, setContractName] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
+  const [showIntro, setShowIntro] = useState<boolean | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const onboarding = data?.myPreHireOnboarding ?? null;
   // Waiting on the back office: the record being created after acceptance, or
@@ -164,6 +191,13 @@ export const PreHirePortalPage = () => {
     return undefined;
   }, [waiting, startPolling, stopPolling]);
 
+  // The intro plays once per hire on this device, and only while onboarding is open.
+  useEffect(() => {
+    if (onboarding === null || showIntro !== null) return;
+    const open = onboarding.status === 'invited' || onboarding.status === 'accepted';
+    setShowIntro(open && !introSeen(onboarding.id));
+  }, [onboarding, showIntro]);
+
   if (loading) {
     return (
       <PreHireLayout employerName={null}>
@@ -171,20 +205,76 @@ export const PreHirePortalPage = () => {
       </PreHireLayout>
     );
   }
+  // Activation swaps the pre-hire role for the employee role, so this session
+  // can no longer read its onboarding: that is the "account is ready" moment.
+  // (A switched-off pre-hire is signed out instead, so it never lands here.)
+  const switchedOn = error?.graphQLErrors.some((cause) => cause.extensions?.code === 'FORBIDDEN') ?? false;
+  if (switchedOn) {
+    return (
+      <PreHireLayout employerName={null}>
+        <div className="portal">
+          <article className="portal-card portal-next is-finished">
+            <div className="portal-finished">
+              <span className="portal-finished-check" aria-hidden="true">
+                <IconCheck size={theme.icon.size.lg} stroke={theme.icon.stroke.lg} />
+              </span>
+              <h1 className="portal-next-title">Your employee account is ready</h1>
+              <p className="portal-copy">
+                Sign in again to open your workspace: leave, attendance, payslips and your profile.
+              </p>
+              <button
+                className="button button-primary"
+                type="button"
+                onClick={() => {
+                  void logout().then(() => navigate('/login', { replace: true }));
+                }}
+              >
+                Open your workspace
+                <IconArrowRight aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
+              </button>
+            </div>
+          </article>
+        </div>
+      </PreHireLayout>
+    );
+  }
   if (error || onboarding === null) {
     return (
       <PreHireLayout employerName={null}>
         <p className="auth-error" role="alert">
-          {error?.message ?? 'We could not find your onboarding.'} Email{' '}
-          <a href="mailto:hr@tethrhq.com">hr@tethrhq.com</a> if this keeps happening.
+          {error?.message ?? 'We could not find your onboarding.'} Email <a href={`mailto:${HR_EMAIL}`}>{HR_EMAIL}</a>{' '}
+          if this keeps happening.
         </p>
       </PreHireLayout>
     );
   }
 
-  const firstName = onboarding.candidateName.split(' ')[0];
+  const firstName = onboarding.candidateName.split(' ')[0] ?? onboarding.candidateName;
+
+  if (onboarding.status === 'declined' || onboarding.status === 'deactivated') {
+    return (
+      <PreHireLayout employerName={onboarding.employerName}>
+        <section className="portal-welcome">
+          <div>
+            <h1 className="portal-title">This onboarding is closed</h1>
+            <p className="portal-lede">
+              {onboarding.status === 'declined'
+                ? 'You declined the offer. Thank you for letting us know.'
+                : 'Tethr has closed this onboarding.'}{' '}
+              Questions? Email <a href={`mailto:${HR_EMAIL}`}>{HR_EMAIL}</a>.
+            </p>
+          </div>
+        </section>
+      </PreHireLayout>
+    );
+  }
+
+  const stage = stageOf(onboarding);
+  const done = doneCount[stage];
+  const isWaiting = waitingStages.has(stage);
   const expired = offerExpired(onboarding);
-  const accepted = onboarding.status === 'accepted' || onboarding.status === 'active';
+  const days = daysUntil(onboarding.startDate);
+  const start = localDay(onboarding.startDate);
 
   const onRespond = async (accept: boolean): Promise<void> => {
     setActionError(null);
@@ -224,247 +314,433 @@ export const PreHirePortalPage = () => {
     }
   };
 
-  if (onboarding.status === 'declined' || onboarding.status === 'deactivated') {
-    return (
-      <PreHireLayout employerName={onboarding.employerName}>
-        <div className="prehire-hero">
-          <h1 className="prehire-title">This onboarding is closed</h1>
-          <p className="prehire-subtitle">
-            {onboarding.status === 'declined'
-              ? 'You declined the offer. Thank you for letting us know.'
-              : 'Tethr has closed this onboarding.'}{' '}
-            Questions? Email <a href="mailto:hr@tethrhq.com">hr@tethrhq.com</a>.
-          </p>
-        </div>
-      </PreHireLayout>
-    );
-  }
+  const copyEmail = (): void => {
+    navigator.clipboard
+      .writeText(HR_EMAIL)
+      .then(() => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1600);
+      })
+      .catch(() => undefined);
+  };
 
-  const offerState: StepState = accepted ? 'done' : 'current';
-  const formState: StepState = onboarding.formSubmittedAt ? 'done' : accepted ? 'current' : 'upcoming';
-  const contractState: StepState = onboarding.contractSignedAt
-    ? 'done'
-    : onboarding.formSubmittedAt
-      ? 'current'
-      : 'upcoming';
-  const finalState: StepState = onboarding.status === 'active' ? 'done' : onboarding.contractSignedAt ? 'current' : 'upcoming';
+  const fileIcon = <IconFileText aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />;
+  const externalIcon = (
+    <IconExternalLink aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
+  );
+  const clockIcon = <IconClock aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />;
+  const signIcon = <IconSignature aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />;
+  const arrowIcon = <IconArrowRight aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />;
 
-  return (
-    <PreHireLayout employerName={onboarding.employerName}>
-      <div className="prehire-hero">
-        <h1 className="prehire-title">Welcome, {firstName}</h1>
-        <p className="prehire-subtitle">
-          {onboarding.jobTitle} at {onboarding.employerName}, starting {formatDate(onboarding.startDate)}.
-          A few steps and you are ready for day one.
-        </p>
-      </div>
-
-      {actionError ? (
-        <p className="auth-error" role="alert">
-          {actionError}
-        </p>
-      ) : null}
-
-      <div className="prehire-steps">
-        <Step
-          number={1}
-          state={offerState}
-          summary={accepted && onboarding.respondedAt ? `Accepted on ${formatDate(onboarding.respondedAt)}` : null}
-          title="Review and accept your offer"
-        >
-          <dl className="prehire-terms">
-            <div>
-              <dt>Role</dt>
-              <dd>{onboarding.jobTitle}</dd>
-            </div>
-            <div>
-              <dt>Employer</dt>
-              <dd>{onboarding.employerName}</dd>
-            </div>
-            <div>
-              <dt>Start date</dt>
-              <dd>{formatDate(onboarding.startDate)}</dd>
-            </div>
-            <div>
-              <dt>Engagement</dt>
-              <dd>
-                {basisLabels[onboarding.employmentBasis]}
-                {onboarding.partTimeStartDate
-                  ? ` · ${formatDate(onboarding.partTimeStartDate)} to ${formatDate(onboarding.partTimeEndDate ?? onboarding.partTimeStartDate)}`
-                  : ''}
-              </dd>
-            </div>
-            <div>
-              <dt>Monthly salary</dt>
-              <dd className="prehire-number">{monthlyPay(onboarding)}</dd>
-            </div>
-            <div>
-              <dt>Annual salary</dt>
-              <dd className="prehire-number">
-                {formatMoney(onboarding.annualSalary, onboarding.salaryCurrency)}
-              </dd>
-            </div>
-            <div>
-              <dt>Probation</dt>
-              <dd>{daysLabel(onboarding.probationDays)}</dd>
-            </div>
-            <div>
-              <dt>Notice period</dt>
-              <dd>{daysLabel(onboarding.noticePeriodDays)}</dd>
-            </div>
-          </dl>
-          {onboarding.offerLetterUrl ? (
-            <a className="button button-secondary" href={onboarding.offerLetterUrl} rel="noreferrer" target="_blank">
-              <IconFileText aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
-              Read the offer letter
-              <IconExternalLink aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
-            </a>
-          ) : null}
-          {expired ? (
-            <p className="auth-error" role="alert">
-              This offer expired on {formatDate(onboarding.offerValidUntil)}. Email{' '}
-              <a href="mailto:hr@tethrhq.com">hr@tethrhq.com</a> if you would still like to accept it.
+  const nextCard = (): ReactNode => {
+    switch (stage) {
+      case 'offer':
+        return (
+          <>
+            <ObjectiveMarker />
+            <h2 className="portal-next-title">Review and accept your offer</h2>
+            <p className="portal-meta">
+              {clockIcon}
+              {expired
+                ? `This offer expired on ${formatDate(onboarding.offerValidUntil)}.`
+                : `Please answer by ${formatDate(onboarding.offerValidUntil)}.`}
             </p>
-          ) : (
-            <p className="prehire-copy">Please answer by {formatDate(onboarding.offerValidUntil)}.</p>
-          )}
-          <SignatureField
-            expectedName={onboarding.candidateName}
-            id="offer-signature"
-            value={offerName}
-            onChange={setOfferName}
-          />
-          <div className="prehire-actions">
+            <dl className="portal-terms">
+              <div>
+                <dt>Role</dt>
+                <dd>{onboarding.jobTitle}</dd>
+              </div>
+              <div>
+                <dt>Employer</dt>
+                <dd>{onboarding.employerName}</dd>
+              </div>
+              <div>
+                <dt>Start date</dt>
+                <dd>{formatDate(onboarding.startDate)}</dd>
+              </div>
+              <div>
+                <dt>Monthly salary</dt>
+                <dd className="prehire-number">{monthlyPay(onboarding)}</dd>
+              </div>
+              <div>
+                <dt>Probation</dt>
+                <dd>{daysLabel(onboarding.probationDays)}</dd>
+              </div>
+              <div>
+                <dt>Notice period</dt>
+                <dd>{daysLabel(onboarding.noticePeriodDays)}</dd>
+              </div>
+            </dl>
+            {expired ? (
+              <p className="auth-error" role="alert">
+                Email <a href={`mailto:${HR_EMAIL}`}>{HR_EMAIL}</a> if you would still like to accept it.
+              </p>
+            ) : (
+              <>
+                <SignatureField
+                  expectedName={onboarding.candidateName}
+                  id="offer-signature"
+                  value={offerName}
+                  onChange={setOfferName}
+                />
+                <div className="portal-actions">
+                  <button
+                    className="button button-primary"
+                    disabled={responding}
+                    type="button"
+                    onClick={() => void onRespond(true)}
+                  >
+                    {signIcon}
+                    {responding ? 'Saving…' : 'Accept offer'}
+                  </button>
+                  <button
+                    className="button button-secondary"
+                    disabled={responding}
+                    type="button"
+                    onClick={() => void onRespond(false)}
+                  >
+                    Decline
+                  </button>
+                </div>
+              </>
+            )}
+          </>
+        );
+      case 'form':
+        return (
+          <>
+            <ObjectiveMarker />
+            <h2 className="portal-next-title">Fill in your details</h2>
+            <p className="portal-copy">
+              We need these to make your contract and set up your salary. It takes about ten minutes; have these
+              ready before you start.
+            </p>
+            <ul className="portal-form-parts" aria-label="Have these ready">
+              {['Personal details', 'CNIC', 'Bank account', 'Emergency contact'].map((part) => (
+                <li key={part}>
+                  <IconCircle aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
+                  {part}
+                </li>
+              ))}
+            </ul>
+            {onboarding.hasEmployeeRecord ? (
+              <Link className="button button-primary" to="/welcome/form">
+                Open the form
+                {arrowIcon}
+              </Link>
+            ) : (
+              <p className="portal-copy" role="status">
+                Setting up your employee record… this takes a few seconds.
+              </p>
+            )}
+          </>
+        );
+      case 'preparing':
+        return (
+          <>
+            <Eyebrow tone="waiting">
+              {clockIcon}
+              With Tethr now
+            </Eyebrow>
+            <h2 className="portal-next-title">We are making your contract</h2>
+            <p className="portal-copy">
+              Thanks for sending your details. HR is preparing your contract and NDA from them. We will email you when
+              they are ready to sign, and they will appear here.
+            </p>
+            {onboarding.formSubmittedAt ? (
+              <p className="portal-meta">Details sent {shortDate(onboarding.formSubmittedAt)}. Nothing to do for now.</p>
+            ) : null}
+          </>
+        );
+      case 'sign':
+        return (
+          <form className="portal-sign" onSubmit={(event) => void onSign(event)}>
+            <ObjectiveMarker />
+            <h2 className="portal-next-title">Sign your contract and NDA</h2>
+            <p className="portal-copy">
+              Read both documents. Signing here records your name and the time as your agreement.
+            </p>
+            <div className="portal-actions">
+              {onboarding.contractUrl ? (
+                <a className="button button-secondary" href={onboarding.contractUrl} rel="noreferrer" target="_blank">
+                  {fileIcon}
+                  Employment contract
+                  {externalIcon}
+                </a>
+              ) : null}
+              {onboarding.ndaUrl ? (
+                <a className="button button-secondary" href={onboarding.ndaUrl} rel="noreferrer" target="_blank">
+                  {fileIcon}
+                  NDA
+                  {externalIcon}
+                </a>
+              ) : null}
+            </div>
+            <SignatureField
+              expectedName={onboarding.candidateName}
+              id="contract-signature"
+              value={contractName}
+              onChange={setContractName}
+            />
+            <button className="button button-primary" disabled={signing} type="submit">
+              {signIcon}
+              {signing ? 'Signing…' : 'Sign contract and NDA'}
+            </button>
+          </form>
+        );
+      case 'ready':
+        return (
+          <>
+            <Eyebrow tone="done">
+              <IconCheck aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.md} />
+              All done on your side
+            </Eyebrow>
+            <h2 className="portal-next-title">
+              You are ready for {start.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}
+            </h2>
+            <p className="portal-copy">
+              Tethr is finishing your setup: your salary account letter, your equipment and your work accounts. Your
+              full employee account switches on before your first day, and we will email you when it does.
+            </p>
+            {onboarding.contractSignedAt ? (
+              <p className="portal-meta">Contract signed {shortDate(onboarding.contractSignedAt)}</p>
+            ) : null}
+          </>
+        );
+      case 'active':
+        return (
+          <div className="portal-finished">
+            <span className="portal-finished-check" aria-hidden="true">
+              <IconCheck size={theme.icon.size.lg} stroke={theme.icon.stroke.lg} />
+            </span>
+            <h2 className="portal-next-title">Your employee account is ready</h2>
+            <p className="portal-copy">
+              Sign in again to open your workspace: leave, attendance, payslips and your profile.
+            </p>
             <button
               className="button button-primary"
-              disabled={responding || expired}
               type="button"
-              onClick={() => void onRespond(true)}
+              onClick={() => {
+                void logout().then(() => navigate('/login', { replace: true }));
+              }}
             >
-              <IconSignature aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
-              {responding ? 'Saving…' : 'Accept offer'}
-            </button>
-            <button
-              className="button button-secondary"
-              disabled={responding || expired}
-              type="button"
-              onClick={() => void onRespond(false)}
-            >
-              Decline
+              Open your workspace
+              {arrowIcon}
             </button>
           </div>
-        </Step>
+        );
+    }
+    return null;
+  };
 
-        <Step
-          number={2}
-          state={formState}
-          summary={
-            onboarding.formSubmittedAt
-              ? `Submitted on ${formatDate(onboarding.formSubmittedAt)}`
-              : formState === 'upcoming'
-                ? 'Your personal, bank and emergency-contact details.'
-                : null
-          }
-          title="Fill in your onboarding form"
-        >
-          {onboarding.hasEmployeeRecord ? (
-            <>
-              <p className="prehire-copy">
-                Your personal details, CNIC, bank account and an emergency contact. It takes about ten
-                minutes and saves as you go through the steps.
-              </p>
-              <Link className="button button-primary" to="/welcome/form">
-                Open the onboarding form
-              </Link>
-            </>
-          ) : (
-            <p className="prehire-copy" role="status">
-              Setting up your employee record… this takes a few seconds.
-            </p>
-          )}
-        </Step>
+  const stepDates: readonly (string | null)[] = [
+    onboarding.respondedAt ? `Accepted ${shortDate(onboarding.respondedAt)}` : null,
+    onboarding.formSubmittedAt ? `Sent ${shortDate(onboarding.formSubmittedAt)}` : null,
+    onboarding.contractSignedAt ? `Signed ${shortDate(onboarding.contractSignedAt)}` : null,
+    onboarding.activatedAt ? `Active ${shortDate(onboarding.activatedAt)}` : null,
+  ];
 
-        <Step
-          number={3}
-          state={contractState}
-          summary={
-            onboarding.contractSignedAt
-              ? `Signed on ${formatDate(onboarding.contractSignedAt)}`
-              : contractState === 'upcoming'
-                ? 'Your employment contract and NDA.'
-                : null
-          }
-          title="Sign your contract and NDA"
-        >
-          {onboarding.contractUrl ? (
-            <form onSubmit={(event) => void onSign(event)}>
-              <div className="prehire-documents">
-                <a className="button button-secondary" href={onboarding.contractUrl} rel="noreferrer" target="_blank">
-                  <IconFileText aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
-                  Employment contract
-                  <IconExternalLink aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
-                </a>
-                {onboarding.ndaUrl ? (
-                  <a className="button button-secondary" href={onboarding.ndaUrl} rel="noreferrer" target="_blank">
-                    <IconFileText aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
-                    NDA
-                    <IconExternalLink aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
-                  </a>
-                ) : null}
-              </div>
-              <p className="prehire-copy">
-                Read both documents. Signing here records your name and the time as your agreement.
-              </p>
-              <SignatureField
-                expectedName={onboarding.candidateName}
-                id="contract-signature"
-                value={contractName}
-                onChange={setContractName}
-              />
-              <button className="button button-primary" disabled={signing} type="submit">
-                <IconSignature aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
-                {signing ? 'Signing…' : 'Sign contract and NDA'}
-              </button>
-            </form>
-          ) : (
-            <p className="prehire-copy" role="status">
-              Tethr is preparing your contract from the details you sent. It will appear here — we will
-              email you too.
-            </p>
-          )}
-        </Step>
+  const stepState = (position: number): StepState =>
+    position < done ? 'done' : position === done ? 'current' : 'upcoming';
 
-        <Step
-          number={4}
-          state={finalState}
-          summary={
-            onboarding.status === 'active'
-              ? 'Your full account is ready.'
-              : 'Tethr switches on your full account before your first day.'
-          }
-          title="Get ready for day one"
-        >
-          <p className="prehire-copy">
-            You are all set. Tethr will finish your setup (bank letter, equipment, accounts) and switch on
-            your full employee account before {formatDate(onboarding.startDate)}.
-          </p>
-        </Step>
-      </div>
+  const signedState = onboarding.contractSignedAt
+    ? `Signed ${shortDate(onboarding.contractSignedAt)}`
+    : 'Ready to sign';
+  const documents = [
+    {
+      name: 'Employment contract',
+      url: onboarding.contractUrl,
+      state: signedState,
+      pending: 'Comes after your details',
+    },
+    {
+      name: 'NDA',
+      url: onboarding.ndaUrl,
+      state: signedState,
+      pending: onboarding.contractUrl ? 'Part of your contract' : 'Comes with your contract',
+    },
+  ];
 
-      {onboarding.status === 'active' ? (
-        <div className="prehire-hero">
-          <p className="prehire-subtitle">Your employee account is active.</p>
-          <button
-            className="button button-primary"
-            type="button"
-            onClick={() => {
-              void logout().then(() => navigate('/login', { replace: true }));
-            }}
-          >
-            Sign in to your workspace
-          </button>
-        </div>
+  return (
+    <>
+      {showIntro ? (
+        <PreHireIntro
+          caseId={onboarding.id}
+          employerName={onboarding.employerName}
+          firstName={firstName}
+          jobTitle={onboarding.jobTitle}
+          nextStep={{ name: STEP_NAMES[Math.min(done, 3)] ?? STEP_NAMES[0], number: Math.min(done, 3) + 1 }}
+          startDateLabel={longDate(onboarding.startDate)}
+          onDone={() => setShowIntro(false)}
+        />
       ) : null}
-    </PreHireLayout>
+      <PreHireLayout employerName={onboarding.employerName}>
+        <div className={`portal${showIntro ? ' is-behind-intro' : ''}`}>
+          <section className="portal-welcome">
+            <div>
+              <h1 className="portal-title">Welcome, {firstName}</h1>
+              <p className="portal-lede">
+                {onboarding.jobTitle} at {onboarding.employerName}. A few steps here and you are ready for your first
+                day.
+              </p>
+            </div>
+            <div className="portal-first-day" aria-label="Your first day">
+              <div className="portal-calendar" aria-hidden="true">
+                <span>{start.toLocaleDateString('en-GB', { month: 'short' })}</span>
+                <strong>{start.getDate()}</strong>
+              </div>
+              <div>
+                <div className="portal-caption">Your first day</div>
+                <div className="portal-first-day-date">{longDate(onboarding.startDate)}</div>
+                <div className="portal-first-day-count">{countdownLabel(days)}</div>
+              </div>
+            </div>
+          </section>
+
+          <section className="portal-progress" aria-label="Your progress">
+            <div className="portal-progress-head">
+              <span className="portal-progress-title">Your onboarding</span>
+              <span>{done} of 4 done</span>
+            </div>
+            <ol className="portal-track">
+              {STEP_NAMES.map((name, position) => {
+                const state = stepState(position);
+                return (
+                  <li
+                    aria-current={state === 'current' ? 'step' : undefined}
+                    className={`is-${state}${state === 'current' && isWaiting ? ' is-waiting' : ''}`}
+                    key={name}
+                  >
+                    <span className="portal-bar" />
+                    <span className="portal-track-label">
+                      {state === 'done' ? (
+                        <IconCheck aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.md} />
+                      ) : null}
+                      <span className="portal-label-long">{name}</span>
+                      <span className="portal-label-short">{STEP_SHORT[position]}</span>
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+
+          {actionError ? (
+            <p className="auth-error" role="alert">
+              {actionError}
+            </p>
+          ) : null}
+
+          <div className="portal-grid">
+            <div className="portal-column">
+              <article
+                className={`portal-card portal-next${isWaiting ? ' is-waiting' : ''}${stage === 'active' ? ' is-finished' : ''}`}
+                key={stage}
+              >
+                {nextCard()}
+              </article>
+
+              <section className="portal-card" aria-labelledby="portal-steps-title">
+                <h2 className="portal-caption" id="portal-steps-title">
+                  All steps
+                </h2>
+                <ol className="portal-steps">
+                  {STEP_NAMES.map((name, position) => {
+                    const state = stepState(position);
+                    return (
+                      <li className={`is-${state}`} key={name}>
+                        <span className="portal-step-dot" aria-hidden="true">
+                          {state === 'done' ? (
+                            <IconCheck size={theme.icon.size.sm} stroke={theme.icon.stroke.lg} />
+                          ) : (
+                            position + 1
+                          )}
+                        </span>
+                        <span className="portal-step-name">
+                          {name}
+                          {state === 'current' && stage !== 'active' ? (
+                            <span className="portal-step-owner">{isWaiting ? 'Tethr is on it' : 'Your turn'}</span>
+                          ) : null}
+                        </span>
+                        <span className="portal-step-when">{state === 'done' ? stepDates[position] : null}</span>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </section>
+            </div>
+
+            <aside className="portal-column">
+              <section className="portal-card" aria-labelledby="portal-docs-title">
+                <h2 className="portal-caption" id="portal-docs-title">
+                  Your documents
+                </h2>
+                <ul className="portal-docs">
+                  {documents.map((document) => {
+                    const body = (
+                      <>
+                        <span className="portal-doc-icon">{fileIcon}</span>
+                        <span className="portal-doc-text">
+                          <span className="portal-doc-name">{document.name}</span>
+                          <span className="portal-doc-state">{document.url ? document.state : document.pending}</span>
+                        </span>
+                        {document.url ? externalIcon : null}
+                      </>
+                    );
+                    return (
+                      <li className={document.url ? 'is-ready' : 'is-pending'} key={document.name}>
+                        {document.url ? (
+                          <a href={document.url} rel="noreferrer" target="_blank">
+                            {body}
+                          </a>
+                        ) : (
+                          <div>{body}</div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+
+              <section className="portal-card" aria-labelledby="portal-offer-title">
+                <h2 className="portal-caption" id="portal-offer-title">
+                  Your offer
+                </h2>
+                <dl className="portal-facts">
+                  <dt>Role</dt>
+                  <dd>{onboarding.jobTitle}</dd>
+                  <dt>Engagement</dt>
+                  <dd>{basisLabels[onboarding.employmentBasis]}</dd>
+                  <dt>Monthly salary</dt>
+                  <dd className="prehire-number">{monthlyPay(onboarding)}</dd>
+                  <dt>Probation</dt>
+                  <dd>{daysLabel(onboarding.probationDays)}</dd>
+                  <dt>Notice period</dt>
+                  <dd>{daysLabel(onboarding.noticePeriodDays)}</dd>
+                </dl>
+              </section>
+
+              <section className="portal-card" aria-labelledby="portal-help-title">
+                <h2 className="portal-caption" id="portal-help-title">
+                  Questions?
+                </h2>
+                <p className="portal-copy portal-small">The Tethr HR team is happy to help with anything here.</p>
+                <div className="portal-email">
+                  <span className="portal-email-address">{HR_EMAIL}</span>
+                  <button className="link-button" type="button" onClick={copyEmail}>
+                    {copied ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                {stage !== 'active' ? (
+                  <button className="link-button portal-replay" type="button" onClick={() => setShowIntro(true)}>
+                    Replay the welcome
+                  </button>
+                ) : null}
+              </section>
+            </aside>
+          </div>
+        </div>
+      </PreHireLayout>
+    </>
   );
 };

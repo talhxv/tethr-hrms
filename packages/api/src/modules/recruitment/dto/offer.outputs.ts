@@ -48,6 +48,9 @@ export class OfferView {
   @Field(() => String, { nullable: true })
   partTimeEndDate!: string | null;
 
+  @Field(() => Float, { nullable: true })
+  equivalentMonthlySalary!: number | null;
+
   @Field(() => [OfferExtraView])
   extras!: OfferExtraView[];
 

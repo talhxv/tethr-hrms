@@ -31,6 +31,7 @@ export type CreateOfferData = {
   readonly employmentBasis?: EmploymentBasis | null;
   readonly partTimeStartDate?: string | null;
   readonly partTimeEndDate?: string | null;
+  readonly equivalentMonthlySalary?: number | null;
   readonly extras?: readonly { readonly label: string; readonly value: string }[];
   readonly notes?: string | null;
 };
@@ -88,6 +89,10 @@ export class OfferService {
         employmentBasis: input.employmentBasis ?? 'fullTime',
         partTimeStartDate: input.employmentBasis === 'partTime' ? (input.partTimeStartDate ?? null) : null,
         partTimeEndDate: input.employmentBasis === 'partTime' ? (input.partTimeEndDate ?? null) : null,
+        equivalentMonthlySalary:
+          input.equivalentMonthlySalary && input.equivalentMonthlySalary > 0
+            ? input.equivalentMonthlySalary.toFixed(2)
+            : null,
         extras: [...(input.extras ?? [])],
         status: 'draft',
         sentAt: null,

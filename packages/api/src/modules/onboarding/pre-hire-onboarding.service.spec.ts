@@ -7,6 +7,7 @@ import type { AccountInviteTokenService } from '../../core/auth/account-invite-t
 import type { AuthService } from '../../core/auth/auth.service';
 import type { AuthorizationService } from '../../core/authz/authz.service';
 import type { DomainEventPublisher } from '../../core/events/domain-event-publisher.service';
+import type { NotificationService } from '../../core/notifications/notification.service';
 import type { PlatformScopeService } from '../../core/tenancy/platform-scope.service';
 import type { TenantContextService } from '../../core/tenancy/tenant-context.service';
 import type { TenantScopedRepository } from '../../core/tenancy/tenant-scoped.repository';
@@ -125,6 +126,7 @@ const build = (current: OnboardingCase | null) => {
     { getById: jest.fn().mockResolvedValue({ employeeNumber: 'TTR-045' }) } as unknown as EmployeeDirectoryService,
     {} as PreHireInviteService,
     {} as OnboardingAutomationService,
+    { emailDelivers: false } as unknown as NotificationService,
   );
   return { service, published, disableUser, replaceSystemRole };
 };

@@ -9,7 +9,7 @@ import {
 } from '@hrms/shared';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, In, MoreThan, type FindOptionsWhere } from 'typeorm';
+import { DataSource, In, LessThanOrEqual, MoreThan, type FindOptionsWhere } from 'typeorm';
 
 import { ConflictError, ValidationFailedError } from '../../common/errors';
 import { AuditService } from '../../core/audit/audit.service';
@@ -20,6 +20,7 @@ import { TenantScopedRepository } from '../../core/tenancy/tenant-scoped.reposit
 import { EmployeeDirectoryService } from '../employee';
 import { FormsService } from '../forms/forms.service';
 
+import { EMPLOYEE_ID_CODE_PATTERN, normalizeSeriesCode } from './employee-number';
 import { OnboardingAutomationRun } from './entities/onboarding-automation-run.entity';
 import { OnboardingAutomationSettings } from './entities/onboarding-automation-settings.entity';
 import { OnboardingCase } from './entities/onboarding-case.entity';
@@ -39,12 +40,19 @@ import { PreHireInviteService } from './pre-hire-invite.service';
 
 // A step still waiting on the workflow blocks the same step for this long, so a
 // double click cannot send a letter twice. After it, a run that never reported
-// back no longer blocks.
-const IN_FLIGHT_WINDOW_MS = 10 * 60 * 1000;
+// back is marked failed (the workflow stopped without telling us) and HR can
+// run it again.
+const IN_FLIGHT_WINDOW_MS = 30 * 60 * 1000;
+const NO_REPLY_MESSAGE =
+  'No reply from the workflow within 30 minutes. Check the hr-alerts Slack channel, then run the step again or add the document by hand.';
 const RUN_HISTORY_LIMIT = 20;
 
 export type OnboardingAutomationSettingsRecord = {
   readonly webhookUrl: string | null;
+  // Employer workspace id -> the workflow's client id.
+  readonly clientKeys: Readonly<Record<string, string>>;
+  // Employer workspace id -> how its employee IDs are made.
+  readonly employeeIdSeries: Readonly<Record<string, { readonly code: string; readonly next: number }>>;
   readonly enabled: boolean;
   readonly secretConfigured: boolean;
   readonly callbackPath: string;
@@ -80,7 +88,8 @@ export class OnboardingAutomationService {
 
   // ---- Runs (caller is in the employer's workspace) ----
 
-  listRuns(caseId: string): Promise<OnboardingAutomationRun[]> {
+  async listRuns(caseId: string): Promise<OnboardingAutomationRun[]> {
+    await this.expireSilentRuns(caseId);
     return this.runs.find({
       where: { caseId } as FindOptionsWhere<OnboardingAutomationRun>,
       order: { createdAt: 'DESC' },
@@ -112,6 +121,9 @@ export class OnboardingAutomationService {
     if (onboarding.status === 'deactivated' || onboarding.status === 'declined') {
       throw new ValidationFailedError('This onboarding is closed.');
     }
+    const blocker = await this.workflowBlocker(onboarding, step);
+    if (blocker) throw new ValidationFailedError(blocker);
+    await this.expireSilentRuns(onboarding.id);
     const since = new Date(Date.now() - IN_FLIGHT_WINDOW_MS);
     const inFlight = await this.runs.findOne({
       where: {
@@ -194,6 +206,11 @@ export class OnboardingAutomationService {
       await this.failRun(run, null, 'The offer has expired. Extend it first, then send it again.');
       return;
     }
+    const workflowClientId = settings.clientKeys?.[onboarding.organizationId]?.trim();
+    if (!workflowClientId) {
+      await this.failRun(run, null, missingClientMessage(onboarding.employerName));
+      return;
+    }
     const answers = await this.intakeAnswers(onboarding.formSubmissionId);
 
     const payload = buildPayload({
@@ -202,6 +219,7 @@ export class OnboardingAutomationService {
       requestedAt: run.createdAt,
       requestedByUserId: run.triggeredByUserId,
       employerOrganizationId: onboarding.organizationId,
+      workflowClientId,
       onboarding,
       employee: employee ? { id: employee.id, employeeNumber: employee.employeeNumber } : null,
       answers,
@@ -249,19 +267,52 @@ export class OnboardingAutomationService {
       if (run.status === 'succeeded' || run.status === 'failed') {
         return { runId: run.id, step: run.step, status: run.status };
       }
-      run.status = callback.status;
-      run.completedAt = new Date();
-      run.documentUrl = callback.documentUrl ?? run.documentUrl;
-      run.message = callback.message;
-      await this.runs.save(run);
-
-      if (callback.status === 'succeeded') {
-        const onboarding = await this.cases.findById(run.caseId);
+      const onboarding = await this.cases.findById(run.caseId);
+      const completedAt = new Date();
+      const claimed = await this.dataSource.transaction(async (manager) => {
+        // Only the first callback for a run wins, so a repeated or concurrent
+        // one cannot announce the documents twice.
+        const update = await manager.update(
+          OnboardingAutomationRun,
+          { id: run.id, organizationId, status: In(['queued', 'delivered']) },
+          {
+            status: callback.status,
+            completedAt,
+            documentUrl: callback.documentUrl ?? run.documentUrl,
+            message: callback.message,
+          },
+        );
+        if (!update.affected) return false;
         if (onboarding) {
+          // Whatever the workflow did file is kept, even when a later part of
+          // the step failed, so HR sees it instead of hunting in Drive.
           applyDocuments(onboarding, run.step, callback);
-          await this.cases.save(onboarding);
+          await manager.save(onboarding);
+          if (callback.status === 'succeeded' && run.step === 'contract') {
+            await this.publisher.publishWithin(manager, {
+              name: 'onboarding.documentsReady',
+              payload: {
+                onboardingCaseId: toId<OnboardingCaseId>(onboarding.id),
+                onboardingAutomationRunId: toId<OnboardingAutomationRunId>(run.id),
+                candidateName: onboarding.candidateName,
+                employerName: onboarding.employerName,
+                jobTitle: onboarding.jobTitle,
+                contractUrl: onboarding.contractUrl,
+                ndaUrl: onboarding.ndaUrl,
+                salaryLetterUrl: onboarding.salaryLetterUrl,
+                documentsFolderUrl: onboarding.documentsFolderUrl,
+                note: callback.message,
+              },
+            });
+          }
         }
+        return true;
+      });
+      if (!claimed) {
+        const current = await this.runs.findById(run.id);
+        return { runId: run.id, step: run.step, status: current?.status ?? run.status };
       }
+      run.status = callback.status;
       await this.audit.record({
         action: 'completeAutomation',
         resourceType: 'onboarding_automation_run',
@@ -281,6 +332,8 @@ export class OnboardingAutomationService {
   async updateSettings(input: {
     readonly webhookUrl: string | null;
     readonly enabled: boolean;
+    readonly clientKeys?: Readonly<Record<string, string>> | null;
+    readonly employeeIdSeries?: Readonly<Record<string, { readonly code: string; readonly next: number }>> | null;
     readonly userId: UserId;
   }): Promise<OnboardingAutomationSettingsRecord> {
     const webhookUrl = input.webhookUrl?.trim() || null;
@@ -290,9 +343,16 @@ export class OnboardingAutomationService {
     }
     const row =
       (await this.findSettingsRow()) ?? this.settings.create({ webhookUrl: null, enabled: false });
-    const before = { webhookUrl: row.webhookUrl, enabled: row.enabled };
+    const before = {
+      webhookUrl: row.webhookUrl,
+      enabled: row.enabled,
+      clientKeys: row.clientKeys,
+      employeeIdSeries: row.employeeIdSeries,
+    };
     row.webhookUrl = webhookUrl;
     row.enabled = input.enabled;
+    if (input.clientKeys) row.clientKeys = normalizeClientKeys(input.clientKeys);
+    if (input.employeeIdSeries) row.employeeIdSeries = normalizeSeries(input.employeeIdSeries);
     row.updatedByUserId = input.userId;
     const saved = await this.settings.save(row);
     await this.audit.record({
@@ -300,12 +360,73 @@ export class OnboardingAutomationService {
       resourceType: 'onboarding_automation_settings',
       resourceId: saved.id,
       before,
-      after: { webhookUrl: saved.webhookUrl, enabled: saved.enabled },
+      after: {
+        webhookUrl: saved.webhookUrl,
+        enabled: saved.enabled,
+        clientKeys: saved.clientKeys,
+        employeeIdSeries: saved.employeeIdSeries,
+      },
     });
     return this.getSettings();
   }
 
+  // How the hire's employer makes employee IDs, or null when it is not set up.
+  async employeeIdSeriesFor(
+    onboarding: Pick<OnboardingCase, 'organizationId' | 'hiringOrganizationId'>,
+  ): Promise<{ readonly code: string; readonly next: number } | null> {
+    const settings = await this.settingsIn(onboarding.hiringOrganizationId);
+    return settings.employeeIdSeries[onboarding.organizationId] ?? null;
+  }
+
+  // What would stop the workflow from finishing this step, checked BEFORE it
+  // is sent. The workflow has no fallback for an unknown client or employment
+  // type and never checks part-time dates, so without these it would stop
+  // silently or print blanks. Null when the step can go.
+  async workflowBlocker(onboarding: OnboardingCase, step: OnboardingAutomationStep): Promise<string | null> {
+    const settings = await this.settingsIn(onboarding.hiringOrganizationId);
+    return stepBlocker(onboarding, step, settings.clientKeys);
+  }
+
+  // A step that could not be sent at all (e.g. the offer went out before the
+  // salaries were complete): kept as a failed run so HR sees why.
+  async recordBlockedRun(
+    onboarding: OnboardingCase,
+    step: OnboardingAutomationStep,
+    userId: UserId | null,
+    message: string,
+  ): Promise<OnboardingAutomationRun> {
+    return this.runs.save(
+      this.runs.create({
+        caseId: onboarding.id,
+        step,
+        status: 'failed',
+        triggeredByUserId: userId,
+        deliveredAt: null,
+        completedAt: new Date(),
+        responseStatus: null,
+        documentUrl: null,
+        message,
+      }),
+    );
+  }
+
   // ---- Internals ----
+
+  // Runs that were handed over (or never left the outbox) and got no answer
+  // within the window are closed as failed, so HR is not left waiting.
+  private async expireSilentRuns(caseId: string): Promise<void> {
+    const cutoff = new Date(Date.now() - IN_FLIGHT_WINDOW_MS);
+    const silent = await this.runs.find({
+      where: {
+        caseId,
+        status: In(['queued', 'delivered']),
+        createdAt: LessThanOrEqual(cutoff),
+      } as FindOptionsWhere<OnboardingAutomationRun>,
+    });
+    for (const run of silent) {
+      await this.failRun(run, run.responseStatus, NO_REPLY_MESSAGE);
+    }
+  }
 
   // The onboarding-form answers the letters need (CNIC, address, bank branch),
   // read through the forms module's published interface.
@@ -339,6 +460,8 @@ export class OnboardingAutomationService {
     const enabled = row?.enabled ?? false;
     return {
       webhookUrl,
+      clientKeys: row?.clientKeys ?? {},
+      employeeIdSeries: row?.employeeIdSeries ?? {},
       enabled,
       secretConfigured,
       callbackPath: CALLBACK_PATH,
@@ -375,17 +498,94 @@ export class OnboardingAutomationService {
   }
 }
 
-// Where a step's document lands on the case.
+// Where a step's documents land on the case. The contract step files the
+// contract (documentUrl), the NDA and the salary letter in one go.
 export const applyDocuments = (
   onboarding: OnboardingCase,
   step: OnboardingAutomationStep,
-  callback: Pick<OnboardingAutomationCallback, 'documentUrl' | 'ndaUrl' | 'documentsFolderUrl'>,
+  callback: Pick<
+    OnboardingAutomationCallback,
+    'documentUrl' | 'ndaUrl' | 'salaryLetterUrl' | 'documentsFolderUrl'
+  >,
 ): void => {
   if (callback.documentUrl) {
     if (step === 'offer') onboarding.offerLetterUrl = callback.documentUrl;
     if (step === 'contract') onboarding.contractUrl = callback.documentUrl;
-    if (step === 'salaryLetter') onboarding.salaryLetterUrl = callback.documentUrl;
   }
   if (callback.ndaUrl) onboarding.ndaUrl = callback.ndaUrl;
+  if (callback.salaryLetterUrl) onboarding.salaryLetterUrl = callback.salaryLetterUrl;
   if (callback.documentsFolderUrl) onboarding.documentsFolderUrl = callback.documentsFolderUrl;
+};
+
+const missingClientMessage = (employerName: string): string =>
+  `${employerName} is not linked to a workflow client yet. An admin can add its client id in Settings → Automations.`;
+
+const normalizeSeries = (
+  input: Readonly<Record<string, { readonly code: string; readonly next: number }>>,
+): Record<string, { code: string; next: number }> => {
+  const result: Record<string, { code: string; next: number }> = {};
+  for (const [organizationId, series] of Object.entries(input)) {
+    const code = normalizeSeriesCode(series.code);
+    if (code === '') continue;
+    if (!EMPLOYEE_ID_CODE_PATTERN.test(code)) {
+      throw new ValidationFailedError('Use 2 to 6 letters or digits for an employee ID code, such as PWR.');
+    }
+    if (!Number.isInteger(series.next) || series.next < 1 || series.next > 999_999) {
+      throw new ValidationFailedError('The next employee number must be a whole number from 1 up.');
+    }
+    result[organizationId.trim()] = { code, next: series.next };
+  }
+  const codes = Object.values(result).map((series) => series.code);
+  if (new Set(codes).size !== codes.length) {
+    throw new ValidationFailedError('Two employers share an employee ID code. Each needs its own.');
+  }
+  return result;
+};
+
+const normalizeClientKeys = (input: Readonly<Record<string, string>>): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(input)
+      .map(([organizationId, clientId]) => [organizationId.trim(), clientId.trim()] as const)
+      .filter(([organizationId, clientId]) => organizationId.length > 0 && clientId.length > 0),
+  );
+
+// The workflow-fit rules, pure so they are unit tested. Mirrors what the
+// workflow's branches can actually handle.
+export const stepBlocker = (
+  onboarding: Pick<
+    OnboardingCase,
+    | 'organizationId'
+    | 'hiringOrganizationId'
+    | 'employerName'
+    | 'employmentBasis'
+    | 'partTimeStartDate'
+    | 'partTimeEndDate'
+    | 'monthlySalaryUsd'
+    | 'monthlySalaryPkr'
+    | 'documentsFolderUrl'
+  >,
+  step: OnboardingAutomationStep,
+  clientKeys: Readonly<Record<string, string>>,
+): string | null => {
+  if (!clientKeys[onboarding.organizationId]?.trim()) {
+    return missingClientMessage(onboarding.employerName);
+  }
+  const usd = Number(onboarding.monthlySalaryUsd ?? 0);
+  const pkr = Number(onboarding.monthlySalaryPkr ?? 0);
+  if (!(usd > 0) || !(pkr > 0)) {
+    return 'Add the monthly salary in both USD and PKR first. The letters and the salary calculation use both.';
+  }
+  const clientSide = onboarding.organizationId !== onboarding.hiringOrganizationId;
+  if (step === 'contract' && clientSide) {
+    if (onboarding.employmentBasis === 'intern') {
+      return `There is no contract template for an intern placed at ${onboarding.employerName}. Prepare this contract by hand and save it in their Google Drive folder.`;
+    }
+    if (onboarding.employmentBasis === 'partTime' && (!onboarding.partTimeStartDate || !onboarding.partTimeEndDate)) {
+      return 'Add the part-time start and end dates first. The part-time contract prints them.';
+    }
+  }
+  if (step === 'contract' && !onboarding.documentsFolderUrl) {
+    return 'The contract and salary letter are saved in their Drive folder. Run the offer step first, or add the folder link by hand.';
+  }
+  return null;
 };

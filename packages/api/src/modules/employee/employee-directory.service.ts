@@ -1,7 +1,7 @@
 import type { EmployeeId } from '@hrms/shared';
 import { Inject, Injectable } from '@nestjs/common';
 import type { EntityManager, FindOptionsWhere } from 'typeorm';
-import { In } from 'typeorm';
+import { In, Like } from 'typeorm';
 
 import { TenantContextService } from '../../core/tenancy/tenant-context.service';
 import { TenantScopedRepository } from '../../core/tenancy/tenant-scoped.repository';
@@ -22,6 +22,18 @@ export class EmployeeDirectoryService {
 
   getById(employeeId: EmployeeId): Promise<Employee | null> {
     return this.employees.findById(employeeId);
+  }
+
+  // The employee numbers in this workspace that start with `prefix`, so a
+  // caller can work out the next one in a series (letters, digits and dashes
+  // only, so nothing in it is a LIKE wildcard).
+  async numbersWithPrefix(prefix: string): Promise<string[]> {
+    if (!/^[A-Za-z0-9-]+$/.test(prefix)) return [];
+    const rows = await this.employees.find({
+      where: { employeeNumber: Like(`${prefix}%`) } as FindOptionsWhere<Employee>,
+      select: { id: true, employeeNumber: true },
+    });
+    return rows.map((row) => row.employeeNumber);
   }
 
   // Batch variant for list hydration (expense claims, client boards): one query

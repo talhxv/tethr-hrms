@@ -1,5 +1,7 @@
 import { createHmac } from 'node:crypto';
 
+import { renderSlack } from '../../core/notifications/notification.templates';
+
 import type { OnboardingCase } from './entities/onboarding-case.entity';
 import {
   buildPayload,
@@ -8,9 +10,11 @@ import {
   parseCallback,
   signBody,
   splitName,
+  STEP_LABELS,
   type PayloadSource,
 } from './onboarding-automation.contract';
-import { applyDocuments } from './onboarding-automation.service';
+import { applyDocuments, stepBlocker } from './onboarding-automation.service';
+import { monthlySalaries } from './pre-hire-onboarding.service';
 
 const SECRET = 's'.repeat(40);
 const RUN_ID = '8a6b7b0e-6f6b-4f1e-9a51-3f4f0c2d1e11';
@@ -21,6 +25,7 @@ const source = (overrides: Partial<PayloadSource> = {}): PayloadSource => ({
   requestedAt: new Date('2026-11-25T10:00:00.000Z'),
   requestedByUserId: 'user-hr',
   employerOrganizationId: 'org-employer',
+  workflowClientId: 'workflow-client-acme',
   onboarding: {
     candidateName: 'Alex Morgan',
     personalEmail: 'alex@example.com',
@@ -28,6 +33,8 @@ const source = (overrides: Partial<PayloadSource> = {}): PayloadSource => ({
     employerName: 'Acme Robotics',
     annualSalary: '1800000.00',
     salaryCurrency: 'PKR',
+    monthlySalaryUsd: '540.00',
+    monthlySalaryPkr: '150000.00',
     startDate: '2026-12-01',
     probationDays: 90,
     noticePeriodDays: 30,
@@ -54,7 +61,7 @@ describe('onboarding automation contract', () => {
   it('builds the clean step payload', () => {
     const payload = buildPayload(source());
     expect(payload).toMatchObject({
-      version: 3,
+      version: 4,
       event: 'onboarding.step.requested',
       runId: RUN_ID,
       step: 'offer',
@@ -66,6 +73,8 @@ describe('onboarding automation contract', () => {
         currency: 'PKR',
         annualSalary: 1_800_000,
         monthlySalary: 150_000,
+        monthlySalaryUsd: 540,
+        monthlySalaryPkr: 150_000,
         validTill: 'November 27, 2026',
       },
       portal: { inviteUrl: 'https://app.example.com/invite/abc' },
@@ -83,6 +92,8 @@ describe('onboarding automation contract', () => {
           ...source().onboarding,
           salaryCurrency: 'USD',
           annualSalary: '12000.00',
+          monthlySalaryUsd: '1000.00',
+          monthlySalaryPkr: '280000.00',
           employmentBasis: 'partTime',
           partTimeStartDate: '2026-12-01',
           partTimeEndDate: '2027-02-28',
@@ -96,9 +107,9 @@ describe('onboarding automation contract', () => {
       'Role / Title': { rich_text: [{ plain_text: 'Product Engineer' }] },
       'Personal Email': { email: 'alex@example.com' },
       'Salary (USD)': { number: 1000 },
-      'Salary (PKR)': { number: null },
+      'Salary (PKR)': { number: 280_000 },
       'Employment Type': { select: { name: 'Part-Time' } },
-      Client: { relation: [{ id: 'org-employer', name: 'Acme Robotics' }] },
+      Client: { relation: [{ id: 'workflow-client-acme', name: 'Acme Robotics' }] },
       'Alt-ID': { rich_text: [{ text: { content: 'TTR-045' } }] },
       'Part Time Start Date': { date: { start: '2026-12-01' } },
       'Part Time End Date': { date: { start: '2027-02-28' } },
@@ -109,7 +120,7 @@ describe('onboarding automation contract', () => {
   it('carries the onboarding-form answers under the Google Sheet column names', () => {
     const payload = buildPayload(
       source({
-        step: 'salaryLetter',
+        step: 'contract',
         employee: { id: 'employee-1', employeeNumber: 'TTR-045' },
         answers: {
           nationalId: '12345-1234567-1',
@@ -162,6 +173,7 @@ describe('onboarding automation contract', () => {
         message: null,
         documentUrl: 'https://docs.example.com/c',
         ndaUrl: null,
+        salaryLetterUrl: null,
         documentsFolderUrl: 'https://drive.example.com/f',
       },
     });
@@ -169,11 +181,89 @@ describe('onboarding automation contract', () => {
     expect(parseCallback({ runId: RUN_ID, documentUrl: 'javascript:alert(1)' })).toMatchObject({ ok: false });
   });
 
+  it('accepts Apps Script’s own answer forwarded with the runId', () => {
+    expect(
+      parseCallback({ runId: RUN_ID, success: true, error: '', docUrl: 'https://docs.example.com/d', folderUrl: 'https://drive.example.com/f' }),
+    ).toMatchObject({
+      ok: true,
+      value: { status: 'succeeded', documentUrl: 'https://docs.example.com/d', documentsFolderUrl: 'https://drive.example.com/f' },
+    });
+    expect(parseCallback({ runId: RUN_ID, success: false, error: 'Template not found', docUrl: '' })).toMatchObject({
+      ok: true,
+      value: { status: 'failed', message: 'Template not found', documentUrl: null },
+    });
+    expect(parseCallback({ runId: RUN_ID, status: 'failed', message: 'Salary missing' })).toMatchObject({
+      ok: true,
+      value: { status: 'failed', message: 'Salary missing' },
+    });
+  });
+
+  it('works out both monthly salaries from the offer', () => {
+    expect(monthlySalaries('1800000.00', 'PKR', '540.00')).toEqual({ monthlySalaryUsd: '540.00', monthlySalaryPkr: '150000.00' });
+    expect(monthlySalaries('12000.00', 'usd', '280000')).toEqual({ monthlySalaryUsd: '1000.00', monthlySalaryPkr: '280000.00' });
+    expect(monthlySalaries('12000.00', 'USD', null)).toEqual({ monthlySalaryUsd: '1000.00', monthlySalaryPkr: null });
+    expect(monthlySalaries('12000.00', 'EUR', '1')).toEqual({ monthlySalaryUsd: null, monthlySalaryPkr: null });
+  });
+
+  describe('stops a step the workflow could not finish', () => {
+    const KEYS = { 'org-client': 'workflow-client', 'org-tethr': 'workflow-tethr' };
+    const hire = (overrides: Partial<OnboardingCase> = {}) =>
+      ({
+        organizationId: 'org-client',
+        hiringOrganizationId: 'org-tethr',
+        employerName: 'Acme Robotics',
+        employmentBasis: 'fullTime',
+        partTimeStartDate: null,
+        partTimeEndDate: null,
+        monthlySalaryUsd: '1000.00',
+        monthlySalaryPkr: '280000.00',
+        documentsFolderUrl: 'https://drive.example.com/f',
+        ...overrides,
+      }) as OnboardingCase;
+
+    it('lets a complete hire through', () => {
+      expect(stepBlocker(hire(), 'offer', KEYS)).toBeNull();
+      expect(stepBlocker(hire(), 'contract', KEYS)).toBeNull();
+    });
+
+    it('needs the employer linked to a workflow client', () => {
+      expect(stepBlocker(hire(), 'offer', {})).toMatch(/not linked to a workflow client/);
+    });
+
+    it('needs both currencies', () => {
+      expect(stepBlocker(hire({ monthlySalaryPkr: null }), 'offer', KEYS)).toMatch(/both USD and PKR/);
+    });
+
+    it('has no client-side intern contract', () => {
+      expect(stepBlocker(hire({ employmentBasis: 'intern' }), 'offer', KEYS)).toBeNull();
+      expect(stepBlocker(hire({ employmentBasis: 'intern' }), 'contract', KEYS)).toMatch(/no contract template for an intern/);
+      expect(
+        stepBlocker(hire({ employmentBasis: 'intern', organizationId: 'org-tethr' as OnboardingCase['organizationId'] }), 'contract', KEYS),
+      ).toBeNull();
+    });
+
+    it('needs part-time dates for a client-side part-time contract', () => {
+      expect(stepBlocker(hire({ employmentBasis: 'partTime' }), 'contract', KEYS)).toMatch(/part-time start and end dates/);
+      expect(
+        stepBlocker(hire({ employmentBasis: 'partTime', partTimeStartDate: '2026-12-01', partTimeEndDate: '2027-02-28' }), 'contract', KEYS),
+      ).toBeNull();
+    });
+
+    it('needs the Drive folder for the contract step, which also files the salary letter', () => {
+      expect(stepBlocker(hire({ documentsFolderUrl: null }), 'contract', KEYS)).toMatch(/Drive folder/);
+      expect(stepBlocker(hire({ documentsFolderUrl: null }), 'offer', KEYS)).toBeNull();
+    });
+  });
+
   it('files each step’s document in the right place', () => {
     const onboarding = { offerLetterUrl: null, contractUrl: null, ndaUrl: null, salaryLetterUrl: null, documentsFolderUrl: null } as OnboardingCase;
-    applyDocuments(onboarding, 'offer', { documentUrl: 'https://x.test/o', ndaUrl: null, documentsFolderUrl: null });
-    applyDocuments(onboarding, 'contract', { documentUrl: 'https://x.test/c', ndaUrl: 'https://x.test/n', documentsFolderUrl: null });
-    applyDocuments(onboarding, 'salaryLetter', { documentUrl: 'https://x.test/s', ndaUrl: null, documentsFolderUrl: 'https://x.test/f' });
+    applyDocuments(onboarding, 'offer', { documentUrl: 'https://x.test/o', ndaUrl: null, salaryLetterUrl: null, documentsFolderUrl: null });
+    applyDocuments(onboarding, 'contract', {
+      documentUrl: 'https://x.test/c',
+      ndaUrl: 'https://x.test/n',
+      salaryLetterUrl: 'https://x.test/s',
+      documentsFolderUrl: 'https://x.test/f',
+    });
     expect(onboarding).toEqual({
       offerLetterUrl: 'https://x.test/o',
       contractUrl: 'https://x.test/c',
@@ -181,5 +271,67 @@ describe('onboarding automation contract', () => {
       salaryLetterUrl: 'https://x.test/s',
       documentsFolderUrl: 'https://x.test/f',
     });
+  });
+});
+
+describe('the contract step makes both letters', () => {
+  it('reads the contract, NDA and salary letter from one callback', () => {
+    const parsed = parseCallback({
+      runId: RUN_ID,
+      success: true,
+      docUrl: 'https://x.test/c',
+      ndaUrl: 'https://x.test/n',
+      salaryLetterUrl: 'https://x.test/s',
+      folderUrl: 'https://x.test/f',
+    });
+    expect(parsed).toEqual({
+      ok: true,
+      value: {
+        runId: RUN_ID,
+        status: 'succeeded',
+        message: null,
+        documentUrl: 'https://x.test/c',
+        ndaUrl: 'https://x.test/n',
+        salaryLetterUrl: 'https://x.test/s',
+        documentsFolderUrl: 'https://x.test/f',
+      },
+    });
+  });
+
+  it('has just the offer and contract steps', () => {
+    expect(STEP_LABELS).toEqual({
+      offer: 'Offer letter and portal invite',
+      contract: 'Contract, NDA and salary account letter',
+    });
+  });
+
+  it('posts every document link for review, and escapes what it was given', () => {
+    const message = renderSlack('onboardingDocumentsReady', {
+      candidateName: 'Alex <!channel> Morgan',
+      jobTitle: 'Product Engineer',
+      employerName: 'Acme & Co',
+      contractUrl: 'https://drive.example.com/c?x=1&y=2',
+      ndaUrl: 'https://drive.example.com/n',
+      salaryLetterUrl: 'https://drive.example.com/s|evil>',
+      documentsFolderUrl: 'https://drive.example.com/f',
+      note: null,
+    });
+    expect(message).toContain('Alex &lt;!channel&gt; Morgan');
+    expect(message).toContain('Acme &amp; Co');
+    expect(message).toContain('<https://drive.example.com/c?x=1&amp;y=2|Contract>');
+    expect(message).toContain('<https://drive.example.com/n|NDA>');
+    expect(message).toContain('<https://drive.example.com/s%7Cevil%3E|Salary account letter>');
+    expect(message).toContain('Open their Drive folder');
+    expect(message).toContain('HR manager');
+    expect(message).not.toContain('<!channel>');
+  });
+
+  it('says so when no salary letter was needed', () => {
+    const message = renderSlack('onboardingDocumentsReady', {
+      candidateName: 'Alex Morgan',
+      contractUrl: 'https://drive.example.com/c',
+      note: 'Already has a Bank Al Habib account; no letter needed',
+    });
+    expect(message).toContain('Salary account letter: not made (Already has a Bank Al Habib account; no letter needed)');
   });
 });

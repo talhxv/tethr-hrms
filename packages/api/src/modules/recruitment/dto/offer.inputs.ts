@@ -77,6 +77,13 @@ export class CreateOfferInput {
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'partTimeEndDate must be an ISO date (YYYY-MM-DD)' })
   partTimeEndDate?: string | null;
 
+  // Monthly salary in the other of USD/PKR (see Offer.equivalentMonthlySalary).
+  @Field(() => Float, { nullable: true })
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  equivalentMonthlySalary?: number | null;
+
   @Field(() => [OfferExtraInput], { nullable: true })
   @IsOptional()
   @IsArray()

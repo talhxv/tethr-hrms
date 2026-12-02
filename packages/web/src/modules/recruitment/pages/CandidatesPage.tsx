@@ -150,6 +150,11 @@ const emptyCandidateDraft = (): CandidateDraft => ({
   portfolio: '',
 });
 
+// The other of USD/PKR: the onboarding workflow needs the monthly salary in
+// both. Null for any other currency (the workflow only handles these two).
+const otherOnboardingCurrency = (currency: string): 'USD' | 'PKR' | null =>
+  currency === 'USD' ? 'PKR' : currency === 'PKR' ? 'USD' : null;
+
 export const CandidatesPage = () => {
   const { theme } = useTheme();
   const confirm = useConfirm();
@@ -174,6 +179,7 @@ export const CandidatesPage = () => {
   const [offerForm, setOfferForm] = useState({
     baseSalary: '',
     salaryCurrency: 'USD',
+    equivalentMonthlySalary: '',
     startDate: '',
     probationDays: '90',
     noticePeriodDays: '30',
@@ -518,6 +524,10 @@ export const CandidatesPage = () => {
             applicationId: application.id,
             baseSalary: Number(offerForm.baseSalary),
             salaryCurrency: offerForm.salaryCurrency,
+            equivalentMonthlySalary:
+              otherOnboardingCurrency(offerForm.salaryCurrency) && offerForm.equivalentMonthlySalary.trim() !== ''
+                ? Number(offerForm.equivalentMonthlySalary)
+                : null,
             startDate: offerForm.startDate,
             probationDays: offerForm.probationDays === '' ? null : Number(offerForm.probationDays),
             noticePeriodDays:
@@ -539,6 +549,7 @@ export const CandidatesPage = () => {
       setOfferForm({
         baseSalary: '',
         salaryCurrency: 'USD',
+        equivalentMonthlySalary: '',
         startDate: '',
         probationDays: '90',
         noticePeriodDays: '30',
@@ -801,6 +812,31 @@ export const CandidatesPage = () => {
                               }
                             />
                           </div>
+                          {otherOnboardingCurrency(offerForm.salaryCurrency) ? (
+                            <div className="field">
+                              <label htmlFor={`offer-equivalent-${application.id}`}>
+                                Monthly salary in {otherOnboardingCurrency(offerForm.salaryCurrency)}
+                              </label>
+                              <input
+                                id={`offer-equivalent-${application.id}`}
+                                aria-describedby={`offer-equivalent-hint-${application.id}`}
+                                inputMode="decimal"
+                                min={1}
+                                name={`offer-equivalent-${application.id}`}
+                                type="number"
+                                value={offerForm.equivalentMonthlySalary}
+                                onChange={(event) =>
+                                  setOfferForm((current) => ({
+                                    ...current,
+                                    equivalentMonthlySalary: event.target.value,
+                                  }))
+                                }
+                              />
+                              <p className="field-hint" id={`offer-equivalent-hint-${application.id}`}>
+                                The onboarding letters need the salary in both USD and PKR.
+                              </p>
+                            </div>
+                          ) : null}
                           <div className="field">
                             <label htmlFor={`offer-start-${application.id}`}>Start date</label>
                             <input

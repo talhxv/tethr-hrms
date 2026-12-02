@@ -1,7 +1,15 @@
 import { ONBOARDING_AUTOMATION_STEPS } from '@hrms/shared';
-import { Field, ID, InputType } from '@nestjs/graphql';
+import { Field, Float, ID, InputType, Int } from '@nestjs/graphql';
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
+  IsInt,
+  IsNumber,
+  Max,
+  Min,
+  ValidateNested,
   IsIn,
   IsOptional,
   IsString,
@@ -37,19 +45,6 @@ export class SetOnboardingDocumentInput {
   @IsUrl({ require_protocol: true, protocols: ['http', 'https'] })
   @MaxLength(2000)
   url?: string | null;
-}
-
-@InputType()
-export class SetOnboardingEmployeeNumberInput {
-  @Field(() => ID)
-  @IsUUID()
-  offerId!: string;
-
-  @Field()
-  @IsString()
-  @MinLength(1)
-  @MaxLength(32)
-  employeeNumber!: string;
 }
 
 @InputType()
@@ -102,7 +97,62 @@ export class AcceptPreHireInviteInput {
 }
 
 @InputType()
+export class SetOnboardingSalariesInput {
+  @Field(() => ID)
+  @IsUUID()
+  offerId!: string;
+
+  @Field(() => Float)
+  @IsNumber()
+  @Min(1)
+  monthlySalaryUsd!: number;
+
+  @Field(() => Float)
+  @IsNumber()
+  @Min(1)
+  monthlySalaryPkr!: number;
+}
+
+@InputType()
+export class OnboardingWorkflowClientLinkInput {
+  @Field(() => ID)
+  @IsUUID()
+  organizationId!: string;
+
+  // Empty removes the link.
+  @Field()
+  @IsString()
+  @MaxLength(200)
+  clientId!: string;
+
+  // How this employer's employee IDs start, e.g. PWR for TE-PWR-0013. Empty
+  // means not set.
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(6)
+  employeeIdCode?: string | null;
+
+  // The first number to use when the workspace has no IDs in this series yet.
+  @Field(() => Int, { nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(999999)
+  nextEmployeeNumber?: number | null;
+}
+
+@InputType()
 export class UpdateOnboardingAutomationSettingsInput {
+  // Replaces the whole set when given; left out, the links stay as they are.
+  @Field(() => [OnboardingWorkflowClientLinkInput], { nullable: true })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => OnboardingWorkflowClientLinkInput)
+  clientLinks?: OnboardingWorkflowClientLinkInput[] | null;
+
   @Field(() => String, { nullable: true })
   @IsOptional()
   @IsString()

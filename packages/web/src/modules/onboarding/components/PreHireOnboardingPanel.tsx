@@ -3,7 +3,9 @@ import { formatDate, formatDateTime, type OnboardingAutomationStep } from '@hrms
 import type { MainColorName } from '@hrms/ui';
 import {
   IconCopy,
+  IconMail,
   IconExternalLink,
+  IconFolder,
   IconPlayerPlay,
   IconPower,
   IconRefresh,
@@ -18,11 +20,12 @@ import { useTheme } from '../../../providers/theme/useTheme';
 import {
   ACTIVATE_PRE_HIRE_MUTATION,
   DEACTIVATE_PRE_HIRE_MUTATION,
+  EMAIL_PRE_HIRE_INVITE_MUTATION,
   ONBOARDING_FOR_OFFER_QUERY,
   EXTEND_PRE_HIRE_OFFER_MUTATION,
   RUN_ONBOARDING_STEP_MUTATION,
   SET_ONBOARDING_DOCUMENT_MUTATION,
-  SET_ONBOARDING_EMPLOYEE_NUMBER_MUTATION,
+  SET_ONBOARDING_SALARIES_MUTATION,
 } from '../graphql/onboarding.operations';
 import {
   basisLabels,
@@ -54,12 +57,17 @@ type HrCase = PreHireOnboarding & {
   readonly contractSignedName: string | null;
   readonly deactivationReason: string | null;
   readonly salaryLetterUrl: string | null;
+  readonly documentsFolderUrl: string | null;
   readonly inviteUrl: string | null;
   readonly automationReady: boolean;
+  readonly monthlySalaryUsd: number | null;
+  readonly monthlySalaryPkr: number | null;
+  readonly inviteEmailAvailable: boolean;
   readonly runs: readonly Run[];
 };
 
-type DocumentKind = 'offerLetter' | 'contract' | 'nda' | 'salaryLetter';
+// HR only handles the folder link; the documents themselves stay in Drive.
+type DocumentKind = 'documentsFolder';
 
 const POLL_MS = 4000;
 
@@ -85,21 +93,7 @@ const runLabel: Record<Run['status'], string> = {
   failed: 'Failed',
 };
 
-const documentLabels: Record<DocumentKind, string> = {
-  offerLetter: 'Offer letter',
-  contract: 'Contract',
-  nda: 'NDA',
-  salaryLetter: 'Salary account letter',
-};
-
-const documentUrl = (onboarding: HrCase, kind: DocumentKind): string | null =>
-  kind === 'offerLetter'
-    ? onboarding.offerLetterUrl
-    : kind === 'contract'
-      ? onboarding.contractUrl
-      : kind === 'nda'
-        ? onboarding.ndaUrl
-        : onboarding.salaryLetterUrl;
+const amountDraft = (value: number | null): string => (value === null ? '' : String(value));
 
 /**
  * HR's view of one hire's pre-hire onboarding, under their offer on the hiring
@@ -115,10 +109,11 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
   const [runStep, { loading: running }] = useMutation(RUN_ONBOARDING_STEP_MUTATION);
   const [setDocument, { loading: savingDocument }] = useMutation(SET_ONBOARDING_DOCUMENT_MUTATION);
   const [extendOffer, { loading: extending }] = useMutation(EXTEND_PRE_HIRE_OFFER_MUTATION);
-  const [setEmployeeNumber, { loading: savingNumber }] = useMutation(SET_ONBOARDING_EMPLOYEE_NUMBER_MUTATION);
-  const [employeeNumberDraft, setEmployeeNumberDraft] = useState<string | null>(null);
   const [activate, { loading: activating }] = useMutation(ACTIVATE_PRE_HIRE_MUTATION);
   const [deactivate] = useMutation(DEACTIVATE_PRE_HIRE_MUTATION);
+  const [emailInvite, { loading: emailingInvite }] = useMutation(EMAIL_PRE_HIRE_INVITE_MUTATION);
+  const [setSalaries, { loading: savingSalaries }] = useMutation(SET_ONBOARDING_SALARIES_MUTATION);
+  const [salaryDraft, setSalaryDraft] = useState<{ readonly usd: string; readonly pkr: string } | null>(null);
   const [drafts, setDrafts] = useState<Partial<Record<DocumentKind, string>>>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -222,7 +217,9 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
       label: 'Employee record',
       done: onboarding.employeeId !== null,
       detail: onboarding.employeeId
-        ? `Employee ID ${onboarding.employeeNumber ?? '—'}${placeholderNumber ? ' (placeholder — set the real one below)' : ''}`
+        ? placeholderNumber
+          ? 'Made when they accept, from the employer’s ID code in Settings → Automations'
+          : `Employee ID ${onboarding.employeeNumber ?? '—'}`
         : 'Created when they accept',
     },
     {
@@ -237,7 +234,7 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
         ? `Signed ${formatDateTime(onboarding.contractSignedAt)} · “${onboarding.contractSignedName ?? ''}”`
         : onboarding.contractUrl
           ? 'Ready in their portal, not signed yet'
-          : 'Add or generate the contract',
+          : 'Waiting for “Make contract and salary letter”',
     },
   ];
 
@@ -299,6 +296,32 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
               Copy invite link
             </button>
           ) : null}
+          {onboarding.inviteUrl && !onboarding.firstSignedInAt && onboarding.inviteEmailAvailable ? (
+            <button
+              className="button button-secondary"
+              disabled={emailingInvite}
+              type="button"
+              onClick={() =>
+                void act(
+                  async () => {
+                    const confirmed = await confirm({
+                      title: `Email the portal invite to ${onboarding.candidateName}?`,
+                      body: `Send it after the offer letter has gone out from Gmail. It goes to ${onboarding.personalEmail}.`,
+                      confirmLabel: 'Email invite',
+                    });
+                    if (!confirmed) return false;
+                    await emailInvite({ variables: { offerId } });
+                    return true;
+                  },
+                  `Portal invite emailed to ${onboarding.personalEmail}.`,
+                  'Could not email the invite.',
+                )
+              }
+            >
+              <IconMail aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
+              Email portal invite
+            </button>
+          ) : null}
           <button
             className="button button-secondary"
             disabled={extending}
@@ -318,130 +341,204 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
         </div>
       ) : null}
 
-      {!closed && onboarding.employeeId ? (
-        <div className="field prehire-employee-number">
-          <label htmlFor={`employee-number-${offerId}`}>Employee ID (printed on the letters)</label>
-          <div className="prehire-document-input">
-            <input
-              autoComplete="off"
-              id={`employee-number-${offerId}`}
-              name="employee-number"
-              spellCheck={false}
-              type="text"
-              value={employeeNumberDraft ?? onboarding.employeeNumber ?? ''}
-              onChange={(event) => setEmployeeNumberDraft(event.target.value)}
-            />
+      {!closed ? (
+        <fieldset className="prehire-salaries">
+          <legend className="field-label">Monthly salary for the letters</legend>
+          <div className="prehire-salary-row">
+            <div className="field">
+              <label htmlFor={`salary-usd-${offerId}`}>USD</label>
+              <input
+                autoComplete="off"
+                id={`salary-usd-${offerId}`}
+                inputMode="decimal"
+                min={1}
+                name="monthly-salary-usd"
+                placeholder="USD"
+                type="number"
+                value={salaryDraft?.usd ?? amountDraft(onboarding.monthlySalaryUsd)}
+                onChange={(event) => {
+                  const usd = event.target.value;
+                  setSalaryDraft((current) => ({ usd, pkr: current?.pkr ?? amountDraft(onboarding.monthlySalaryPkr) }));
+                }}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor={`salary-pkr-${offerId}`}>PKR</label>
+              <input
+                autoComplete="off"
+                id={`salary-pkr-${offerId}`}
+                inputMode="decimal"
+                min={1}
+                name="monthly-salary-pkr"
+                placeholder="PKR"
+                type="number"
+                value={salaryDraft?.pkr ?? amountDraft(onboarding.monthlySalaryPkr)}
+                onChange={(event) => {
+                  const pkr = event.target.value;
+                  setSalaryDraft((current) => ({ usd: current?.usd ?? amountDraft(onboarding.monthlySalaryUsd), pkr }));
+                }}
+              />
+            </div>
             <button
               className="button button-secondary"
               disabled={
-                savingNumber ||
-                employeeNumberDraft === null ||
-                employeeNumberDraft.trim() === '' ||
-                employeeNumberDraft.trim() === onboarding.employeeNumber
+                savingSalaries ||
+                salaryDraft === null ||
+                !(Number(salaryDraft.usd) > 0) ||
+                !(Number(salaryDraft.pkr) > 0)
               }
               type="button"
               onClick={() =>
                 void act(
                   async () => {
-                    await setEmployeeNumber({
-                      variables: { input: { offerId, employeeNumber: (employeeNumberDraft ?? '').trim() } },
+                    if (!salaryDraft) return false;
+                    await setSalaries({
+                      variables: {
+                        input: {
+                          offerId,
+                          monthlySalaryUsd: Number(salaryDraft.usd),
+                          monthlySalaryPkr: Number(salaryDraft.pkr),
+                        },
+                      },
                     });
-                    setEmployeeNumberDraft(null);
+                    setSalaryDraft(null);
+                    return true;
                   },
-                  'Employee ID saved.',
-                  'Could not save the Employee ID.',
+                  'Salaries saved.',
+                  'Could not save the salaries.',
                 )
               }
             >
               Save
             </button>
           </div>
-        </div>
+          <p className="field-hint">
+            USD and PKR. The workflow’s letters and salary calculation use both.
+          </p>
+        </fieldset>
       ) : null}
 
       {!closed ? (
-        <div className="prehire-documents-grid">
-          {(Object.keys(documentLabels) as DocumentKind[]).map((kind) => {
-            const current = documentUrl(onboarding, kind);
-            const draft = drafts[kind];
-            return (
-              <div className="field" key={kind}>
-                <label htmlFor={`doc-${kind}-${offerId}`}>{documentLabels[kind]}</label>
-                <div className="prehire-document-input">
-                  <input
-                    autoComplete="off"
-                    id={`doc-${kind}-${offerId}`}
-                    inputMode="url"
-                    name={`doc-${kind}`}
-                    placeholder="https://docs.google.com/…"
-                    spellCheck={false}
-                    type="url"
-                    value={draft ?? current ?? ''}
-                    onChange={(event) => setDrafts((previous) => ({ ...previous, [kind]: event.target.value }))}
-                  />
-                  {draft !== undefined && draft !== (current ?? '') ? (
-                    <button
-                      className="button button-secondary"
-                      disabled={savingDocument}
-                      type="button"
-                      onClick={() =>
-                        void act(
-                          async () => {
-                            await setDocument({ variables: { input: { offerId, kind, url: draft.trim() || null } } });
-                            setDrafts((previous) => ({ ...previous, [kind]: undefined }));
-                          },
-                          `${documentLabels[kind]} saved.`,
-                          'Could not save the document link.',
-                        )
-                      }
-                    >
-                      Save
-                    </button>
-                  ) : current ? (
-                    <a
-                      aria-label={`Open ${documentLabels[kind]}`}
-                      className="button button-secondary prehire-icon-button"
-                      href={current}
-                      rel="noreferrer"
-                      target="_blank"
-                    >
-                      <IconExternalLink aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
-                    </a>
-                  ) : null}
-                </div>
+        <section className="prehire-documents" aria-labelledby={`documents-title-${offerId}`}>
+          <div className="prehire-documents-head">
+            <span className="field-label" id={`documents-title-${offerId}`}>
+              Documents
+            </span>
+            <span className="field-hint">
+              The onboarding workflow makes each document from the standard templates and files it in
+              their Google Drive folder.
+            </span>
+          </div>
+          <div className="prehire-panel-row">
+            {(Object.keys(stepLabels) as OnboardingAutomationStep[]).map((step) => (
+              <button
+                className="button button-secondary"
+                disabled={!onboarding.automationReady || running || runInFlight}
+                key={step}
+                title={onboarding.automationReady ? undefined : 'Connect the workflow in Settings → Automations'}
+                type="button"
+                onClick={() =>
+                  void act(
+                    () => runStep({ variables: { input: { offerId, step } } }),
+                    `${stepLabels[step]} started.`,
+                    'Could not start the step.',
+                  )
+                }
+              >
+                <IconPlayerPlay aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
+                {stepLabels[step]}
+              </button>
+            ))}
+          </div>
+          <div className="prehire-folder">
+            <div className="prehire-folder-row">
+              <IconFolder aria-hidden="true" size={theme.icon.size.md} stroke={theme.icon.stroke.md} />
+              <div className="prehire-folder-text">
+                <span className="prehire-document-name">Google Drive folder</span>
+                <span className="employee-secondary">
+                  {onboarding.documentsFolderUrl
+                    ? `${onboarding.candidateName}’s records in one place: offer letter, contract and salary account letter, as each step makes them.`
+                    : 'Created by “Draft offer letter”. It will hold their offer letter, contract and salary account letter.'}
+                </span>
               </div>
-            );
-          })}
-        </div>
-      ) : null}
-
-      {!closed ? (
-        <div className="prehire-panel-row">
-          {(Object.keys(stepLabels) as OnboardingAutomationStep[]).map((step) => (
-            <button
-              className="button button-secondary"
-              disabled={!onboarding.automationReady || running || runInFlight}
-              key={step}
-              title={onboarding.automationReady ? undefined : 'Connect the workflow in Settings → Automations'}
-              type="button"
-              onClick={() =>
-                void act(
-                  () => runStep({ variables: { input: { offerId, step } } }),
-                  `${stepLabels[step]} started.`,
-                  'Could not start the step.',
-                )
-              }
-            >
-              <IconPlayerPlay aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
-              {stepLabels[step]}
-            </button>
-          ))}
-        </div>
-      ) : null}
-      {!onboarding.automationReady && !closed ? (
-        <p className="field-hint">
-          n8n is not connected, so add documents by link above. Connect it in Settings → Automations.
-        </p>
+              {onboarding.documentsFolderUrl ? (
+                <a
+                  className="button button-secondary"
+                  href={onboarding.documentsFolderUrl}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  Open folder
+                  <IconExternalLink aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
+                </a>
+              ) : null}
+            </div>
+            {drafts.documentsFolder === undefined ? (
+              <button
+                className="link-button prehire-document-manual"
+                type="button"
+                onClick={() =>
+                  setDrafts((previous) => ({ ...previous, documentsFolder: onboarding.documentsFolderUrl ?? '' }))
+                }
+              >
+                {onboarding.documentsFolderUrl ? 'Change folder link' : 'Add folder link by hand'}
+              </button>
+            ) : (
+              <div className="prehire-document-input">
+                <label className="sr-only" htmlFor={`doc-folder-${offerId}`}>
+                  Google Drive folder link
+                </label>
+                <input
+                  autoComplete="off"
+                  id={`doc-folder-${offerId}`}
+                  inputMode="url"
+                  name="doc-folder"
+                  placeholder="https://drive.google.com/drive/folders/…"
+                  spellCheck={false}
+                  type="url"
+                  value={drafts.documentsFolder}
+                  onChange={(event) => setDrafts((previous) => ({ ...previous, documentsFolder: event.target.value }))}
+                />
+                <button
+                  className="button button-secondary"
+                  disabled={savingDocument || drafts.documentsFolder === (onboarding.documentsFolderUrl ?? '')}
+                  type="button"
+                  onClick={() =>
+                    void act(
+                      async () => {
+                        const url = (drafts.documentsFolder ?? '').trim() || null;
+                        await setDocument({ variables: { input: { offerId, kind: 'documentsFolder', url } } });
+                        setDrafts((previous) => ({ ...previous, documentsFolder: undefined }));
+                      },
+                      'Folder link saved.',
+                      'Could not save the folder link.',
+                    )
+                  }
+                >
+                  Save
+                </button>
+                <button
+                  className="button button-secondary"
+                  type="button"
+                  onClick={() => setDrafts((previous) => ({ ...previous, documentsFolder: undefined }))}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+          {!onboarding.automationReady ? (
+            <p className="field-hint">
+              The workflow is not connected, so make the documents by hand and add their folder link above.
+              Connect it in Settings → Automations.
+            </p>
+          ) : (
+            <p className="field-hint">
+              The offer letter email is saved as a Gmail draft in the HR account: review it and send it
+              from there. Progress also shows in hr-alerts on Slack.
+            </p>
+          )}
+        </section>
       ) : null}
 
       {onboarding.runs.length > 0 ? (
@@ -454,11 +551,6 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
                 {formatDateTime(run.createdAt)}
                 {run.message ? ` · ${run.message}` : ''}
               </span>
-              {run.documentUrl ? (
-                <a className="link" href={run.documentUrl} rel="noreferrer" target="_blank">
-                  Open
-                </a>
-              ) : null}
             </li>
           ))}
         </ul>

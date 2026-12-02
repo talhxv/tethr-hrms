@@ -229,9 +229,9 @@ export type OnboardingCaseStatus = (typeof ONBOARDING_CASE_STATUSES)[number];
 // The document steps the external workflow (n8n) runs for a case — each one
 // generates the document from its template AND sends it, as the Notion-driven
 // workflow did. offer: offer letter + email with the portal invite (runs when
-// the offer is sent). contract: contract and NDA. salaryLetter: the salary
-// account opening letter for the bank.
-export const ONBOARDING_AUTOMATION_STEPS = ['offer', 'contract', 'salaryLetter'] as const;
+// the offer is sent). contract: one run that makes the contract, the NDA and
+// the salary account opening letter for the bank.
+export const ONBOARDING_AUTOMATION_STEPS = ['offer', 'contract'] as const;
 export type OnboardingAutomationStep = (typeof ONBOARDING_AUTOMATION_STEPS)[number];
 
 // queued: recorded, waiting for the outbox relay. delivered: the workflow

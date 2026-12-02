@@ -15,22 +15,20 @@ import { z } from 'zod';
 //     `Status` set to the "… - Review" value its Switch already routes on;
 //   - `form` carries the answers under the same column names as the Google
 //     Sheet ("Tethr Employee Record Form (Responses)") it used to look up.
-export const PAYLOAD_VERSION = 3;
+export const PAYLOAD_VERSION = 4;
 export const SIGNATURE_HEADER = 'x-hrms-signature';
 export const DELIVERY_HEADER = 'x-hrms-delivery';
 export const CALLBACK_PATH = '/automations/onboarding/callback';
 
 export const STEP_LABELS: Readonly<Record<OnboardingAutomationStep, string>> = {
   offer: 'Offer letter and portal invite',
-  contract: 'Contract and NDA',
-  salaryLetter: 'Salary account letter',
+  contract: 'Contract, NDA and salary account letter',
 };
 
 // The Notion Status each step stood for — what the workflow's Switch matches.
 export const NOTION_STATUS_FOR_STEP: Readonly<Record<OnboardingAutomationStep, string>> = {
   offer: 'Offer Letter - Review',
   contract: 'Contract Letter - Review',
-  salaryLetter: 'Salary Letter - Review',
 };
 
 export const NOTION_EMPLOYMENT_TYPE: Readonly<Record<EmploymentBasis, string>> = {
@@ -60,6 +58,9 @@ export type PayloadSource = {
   readonly requestedAt: Date;
   readonly requestedByUserId: string | null;
   readonly employerOrganizationId: string;
+  // What the workflow's "Switch - Client" nodes match for this employer (the
+  // id they used to read from the Notion Clients relation).
+  readonly workflowClientId: string;
   readonly onboarding: {
     readonly candidateName: string;
     readonly personalEmail: string;
@@ -67,6 +68,8 @@ export type PayloadSource = {
     readonly employerName: string;
     readonly annualSalary: string;
     readonly salaryCurrency: string;
+    readonly monthlySalaryUsd: string | null;
+    readonly monthlySalaryPkr: string | null;
     readonly startDate: string;
     readonly probationDays: number | null;
     readonly noticePeriodDays: number | null;
@@ -89,6 +92,12 @@ export type PayloadSource = {
 };
 
 const roundMoney = (value: number): number => Math.round(value * 100) / 100;
+
+const moneyOrNull = (value: string | null): number | null => {
+  if (value === null) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? roundMoney(parsed) : null;
+};
 
 export const splitName = (fullName: string): { firstName: string; lastName: string } => {
   const trimmed = fullName.trim().replace(/\s+/g, ' ');
@@ -125,6 +134,8 @@ export const buildPayload = (source: PayloadSource) => {
   const annual = Number(onboarding.annualSalary);
   const annualSalary = Number.isFinite(annual) ? roundMoney(annual) : 0;
   const monthlySalary = roundMoney(annualSalary / 12);
+  const monthlySalaryUsd = moneyOrNull(onboarding.monthlySalaryUsd);
+  const monthlySalaryPkr = moneyOrNull(onboarding.monthlySalaryPkr);
   const currency = onboarding.salaryCurrency.toUpperCase();
   const names = splitName(onboarding.candidateName);
   const employeeNumber = source.employee?.employeeNumber ?? null;
@@ -155,6 +166,8 @@ export const buildPayload = (source: PayloadSource) => {
       currency,
       annualSalary,
       monthlySalary,
+      monthlySalaryUsd,
+      monthlySalaryPkr,
       startDate: onboarding.startDate,
       probationDays: onboarding.probationDays,
       noticePeriodDays: onboarding.noticePeriodDays,
@@ -208,12 +221,14 @@ export const buildPayload = (source: PayloadSource) => {
         'Full Name': { title: notionText(onboarding.candidateName) },
         'Role / Title': { rich_text: notionText(onboarding.jobTitle) },
         'Personal Email': { email: onboarding.personalEmail },
-        'Salary (USD)': { number: currency === 'USD' ? monthlySalary : null },
-        'Salary (PKR)': { number: currency === 'PKR' ? monthlySalary : null },
+        // Monthly, both filled: the workflow's "If - Salary exists" checks
+        // need both, and its salary sub-workflow reads both.
+        'Salary (USD)': { number: monthlySalaryUsd },
+        'Salary (PKR)': { number: monthlySalaryPkr },
         'Employment Type': { select: { name: NOTION_EMPLOYMENT_TYPE[onboarding.employmentBasis] } },
-        // The workflow switched on the Notion page id of the client; here it is
-        // the employer workspace's id, with its name alongside.
-        Client: { relation: [{ id: source.employerOrganizationId, name: onboarding.employerName }] },
+        // The workflow switches on this id. It is the client id set for the
+        // employer in Settings → Automations, so the existing values match.
+        Client: { relation: [{ id: source.workflowClientId, name: onboarding.employerName }] },
         'Alt-ID': { rich_text: notionText(employeeNumber) },
         'Part Time Start Date': {
           date: onboarding.partTimeStartDate ? { start: onboarding.partTimeStartDate } : null,
@@ -263,19 +278,34 @@ const optionalUrl = z
   .max(2000)
   .refine((value) => /^https?:\/\//i.test(value), 'Must be an http(s) URL');
 
+// Empty strings and nulls count as "not sent": Apps Script answers
+// docUrl: '' on a failure, and the workflow forwards whatever it got.
+const blankToUndefined = (value: unknown): unknown => (value === '' || value === null ? undefined : value);
+const looseUrl = z.preprocess(blankToUndefined, optionalUrl.optional());
+const looseText = z.preprocess(blankToUndefined, z.string().max(2000).optional());
+
 // What the workflow POSTs back when a step finishes. Unknown fields are ignored
 // so the workflow can send its whole item without trimming it first.
 const callbackSchema = z.object({
   runId: z.string().uuid(),
-  status: z.enum(['succeeded', 'failed']).default('succeeded'),
-  message: z.string().max(2000).optional(),
+  status: z.preprocess(blankToUndefined, z.enum(['succeeded', 'failed']).optional()),
+  message: looseText,
+  // Apps Script's own answer ({ success, error, docUrl, folderUrl }) can be
+  // forwarded as it is, with the runId added: success=false reports a failure
+  // with `error` as the message.
+  success: z.preprocess(blankToUndefined, z.boolean().optional()),
+  error: looseText,
   // The step's main document (offer letter, contract, salary letter).
-  documentUrl: optionalUrl.optional(),
-  // The contract step can return the NDA alongside the contract.
-  ndaUrl: optionalUrl.optional(),
+  documentUrl: looseUrl,
+  docUrl: looseUrl,
+  // The contract step returns the NDA and the salary letter alongside the
+  // contract (documentUrl). The salary letter is absent when the person
+  // already banks with Bank Al Habib and no letter is needed.
+  ndaUrl: looseUrl,
+  salaryLetterUrl: looseUrl,
   // The person's Drive folder (the workflow's `folderUrl`).
-  documentsFolderUrl: optionalUrl.optional(),
-  folderUrl: optionalUrl.optional(),
+  documentsFolderUrl: looseUrl,
+  folderUrl: looseUrl,
 });
 
 export type OnboardingAutomationCallback = {
@@ -284,6 +314,7 @@ export type OnboardingAutomationCallback = {
   readonly message: string | null;
   readonly documentUrl: string | null;
   readonly ndaUrl: string | null;
+  readonly salaryLetterUrl: string | null;
   readonly documentsFolderUrl: string | null;
 };
 
@@ -297,14 +328,16 @@ export const parseCallback = (body: unknown): ParsedCallback => {
     const issue = parsed.error.issues[0];
     return { ok: false, error: `${issue.path.join('.') || 'body'}: ${issue.message}` };
   }
+  const failed = parsed.data.success === false || parsed.data.status === 'failed';
   return {
     ok: true,
     value: {
       runId: parsed.data.runId,
-      status: parsed.data.status,
-      message: parsed.data.message?.trim() || null,
-      documentUrl: parsed.data.documentUrl ?? null,
+      status: failed ? 'failed' : 'succeeded',
+      message: parsed.data.message?.trim() || (failed ? parsed.data.error?.trim() : null) || null,
+      documentUrl: parsed.data.documentUrl ?? parsed.data.docUrl ?? null,
       ndaUrl: parsed.data.ndaUrl ?? null,
+      salaryLetterUrl: parsed.data.salaryLetterUrl ?? null,
       documentsFolderUrl: parsed.data.documentsFolderUrl ?? parsed.data.folderUrl ?? null,
     },
   };

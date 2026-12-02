@@ -67,6 +67,16 @@ export class OnboardingCase extends TenantScopedEntity {
   @Column({ type: 'int', nullable: true })
   noticePeriodDays!: number | null;
 
+  // Monthly salary in both currencies, as the onboarding workflow's "Salary
+  // (USD)" / "Salary (PKR)": its salary calculation and letters need both.
+  // One comes from the offer's own amount, the other from its stated
+  // equivalent; HR can correct either before running a step.
+  @Column({ type: 'numeric', precision: 14, scale: 2, nullable: true })
+  monthlySalaryUsd!: string | null;
+
+  @Column({ type: 'numeric', precision: 14, scale: 2, nullable: true })
+  monthlySalaryPkr!: string | null;
+
   @Column({ type: 'varchar', length: 16, default: 'fullTime' })
   employmentBasis!: EmploymentBasis;
 

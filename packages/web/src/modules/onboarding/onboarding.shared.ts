@@ -27,9 +27,8 @@ export type PreHireOnboarding = {
 };
 
 export const stepLabels: Record<OnboardingAutomationStep, string> = {
-  offer: 'Send offer letter & invite',
-  contract: 'Send contract & NDA',
-  salaryLetter: 'Salary account letter',
+  offer: 'Draft offer letter',
+  contract: 'Make contract and salary letter',
 };
 
 export const basisLabels: Record<EmploymentBasis, string> = {

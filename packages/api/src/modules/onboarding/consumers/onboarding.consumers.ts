@@ -4,11 +4,12 @@ import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { ConflictError } from '../../../common/errors';
 import { EventBus } from '../../../core/events/event-bus.service';
 import { IdempotencyService } from '../../../core/events/idempotency.service';
+import { NotificationService } from '../../../core/notifications/notification.service';
 import { TenantContextService } from '../../../core/tenancy/tenant-context.service';
 import { OnboardingAutomationService } from '../onboarding-automation.service';
 import { PreHireOnboardingService } from '../pre-hire-onboarding.service';
 
-// The five event hooks of pre-hire onboarding. Each re-establishes the tenant
+// The event hooks of pre-hire onboarding. Each re-establishes the tenant
 // from the event (the relay runs outside any request) and is idempotent on the
 // event id; the side effects that cannot join that transaction (webhooks,
 // offer settlement) carry their own guards.
@@ -22,6 +23,7 @@ export class OnboardingConsumers implements OnModuleInit {
     private readonly tenantContext: TenantContextService,
     private readonly onboarding: PreHireOnboardingService,
     private readonly automation: OnboardingAutomationService,
+    private readonly notifications: NotificationService,
   ) {}
 
   onModuleInit(): void {
@@ -36,6 +38,23 @@ export class OnboardingConsumers implements OnModuleInit {
     this.eventBus.register('onboarding.automationRequested', 'onboarding.deliver-run', (event) =>
       this.deliverRun(event),
     );
+    this.eventBus.register('onboarding.documentsReady', 'onboarding.notify-documents-ready', (event) =>
+      this.notifyDocumentsReady(event),
+    );
+  }
+
+  // The contract, NDA and salary letter are ready: tell HR in Slack, with the
+  // links, so the HR manager can open and review them. Slack is an external
+  // side effect, so delivery is at-least-once (a retry may post twice).
+  private async notifyDocumentsReady(event: DomainEvent): Promise<void> {
+    if (event.name !== 'onboarding.documentsReady') return;
+    await this.idempotency.runOnce('onboarding.notify-documents-ready', event, async () => {
+      await this.notifications.sendSlack({
+        templateKey: 'onboardingDocumentsReady',
+        data: { ...event.payload },
+      });
+      this.logger.log(`Notified Slack: documents ready for case ${event.payload.onboardingCaseId}`);
+    });
   }
 
   // Offer sent (hiring workspace) → open the case and the pre-hire login in the

@@ -16,14 +16,15 @@ import {
   RespondToOfferInput,
   RunOnboardingStepInput,
   SetOnboardingDocumentInput,
-  SetOnboardingEmployeeNumberInput,
   SignContractInput,
   UpdateOnboardingAutomationSettingsInput,
+  SetOnboardingSalariesInput,
 } from './dto/onboarding.inputs';
 import {
   ExtendedOfferView,
   OnboardingAutomationRunView,
   OnboardingAutomationSettingsView,
+  PreHireInviteEmailView,
   OnboardingCaseView,
   PreHireFormLinkView,
   PreHireInviteView,
@@ -88,11 +89,20 @@ export class OnboardingResolver {
     return { validUntil: validUntil.toISOString(), inviteUrl: invite?.url ?? null };
   }
 
-  @Mutation(() => String)
+  @Mutation(() => Boolean)
   @UseGuards(PermissionsGuard)
   @RequirePermissions(PERMISSIONS.candidateManage)
-  async setOnboardingEmployeeNumber(@Args('input') input: SetOnboardingEmployeeNumberInput): Promise<string> {
-    return this.onboarding.setEmployeeNumber(input.offerId, input.employeeNumber);
+  async setOnboardingSalaries(@Args('input') input: SetOnboardingSalariesInput): Promise<boolean> {
+    await this.onboarding.setSalaries(input.offerId, input.monthlySalaryUsd, input.monthlySalaryPkr);
+    return true;
+  }
+
+  @Mutation(() => PreHireInviteEmailView)
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions(PERMISSIONS.candidateManage)
+  async emailPreHireInvite(@Args('offerId', { type: () => ID }) offerId: string): Promise<PreHireInviteEmailView> {
+    const result = await this.onboarding.emailPortalInvite(offerId);
+    return { sentTo: result.sentTo, expiresAt: result.expiresAt.toISOString() };
   }
 
   @Mutation(() => Boolean)
@@ -176,6 +186,19 @@ export class OnboardingResolver {
       await this.automation.updateSettings({
         webhookUrl: input.webhookUrl ?? null,
         enabled: input.enabled,
+        clientKeys: input.clientLinks
+          ? Object.fromEntries(input.clientLinks.map((link) => [link.organizationId, link.clientId]))
+          : null,
+        employeeIdSeries: input.clientLinks
+          ? Object.fromEntries(
+              input.clientLinks
+                .filter((link) => (link.employeeIdCode ?? '').trim() !== '')
+                .map((link) => [
+                  link.organizationId,
+                  { code: link.employeeIdCode ?? '', next: link.nextEmployeeNumber ?? 1 },
+                ]),
+            )
+          : null,
         userId: toId<UserId>(user.id),
       }),
     );

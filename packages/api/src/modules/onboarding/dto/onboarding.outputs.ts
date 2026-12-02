@@ -168,6 +168,17 @@ export class OnboardingCaseView extends PreHireOnboardingView {
   @Field()
   automationReady!: boolean;
 
+  // Monthly salary in both currencies, as the workflow's Salary (USD)/(PKR).
+  @Field(() => Float, { nullable: true })
+  monthlySalaryUsd!: number | null;
+
+  @Field(() => Float, { nullable: true })
+  monthlySalaryPkr!: number | null;
+
+  // Whether the HRMS can email the portal invite (email is configured).
+  @Field()
+  inviteEmailAvailable!: boolean;
+
   @Field(() => [OnboardingAutomationRunView])
   runs!: OnboardingAutomationRunView[];
 }
@@ -206,10 +217,40 @@ export class PreHireFormLinkView {
   submitted!: boolean;
 }
 
+@ObjectType('OnboardingWorkflowClientLink')
+export class OnboardingWorkflowClientLinkView {
+  // The employer workspace.
+  @Field(() => ID)
+  organizationId!: string;
+
+  // The id the workflow's "Switch - Client" nodes match for it.
+  @Field()
+  clientId!: string;
+
+  // How its employee IDs start (PWR for TE-PWR-0013), or null when not set.
+  @Field(() => String, { nullable: true })
+  employeeIdCode!: string | null;
+
+  @Field(() => Int, { nullable: true })
+  nextEmployeeNumber!: number | null;
+}
+
+@ObjectType('PreHireInviteEmail')
+export class PreHireInviteEmailView {
+  @Field()
+  sentTo!: string;
+
+  @Field()
+  expiresAt!: string;
+}
+
 @ObjectType('OnboardingAutomationSettings')
 export class OnboardingAutomationSettingsView {
   @Field(() => String, { nullable: true })
   webhookUrl!: string | null;
+
+  @Field(() => [OnboardingWorkflowClientLinkView])
+  clientLinks!: OnboardingWorkflowClientLinkView[];
 
   @Field()
   enabled!: boolean;
@@ -294,6 +335,9 @@ export const toCaseView = (view: HrOnboardingView): OnboardingCaseView => {
     documentsFolderUrl: onboarding.documentsFolderUrl,
     inviteUrl: view.invite?.url ?? null,
     automationReady: view.automationReady,
+    monthlySalaryUsd: onboarding.monthlySalaryUsd === null ? null : money(onboarding.monthlySalaryUsd),
+    monthlySalaryPkr: onboarding.monthlySalaryPkr === null ? null : money(onboarding.monthlySalaryPkr),
+    inviteEmailAvailable: view.inviteEmailAvailable,
     runs: view.runs.map(toRunView),
   };
 };
@@ -302,4 +346,16 @@ export const toInviteView = (invite: InviteDescription): PreHireInviteView => ({
 
 export const toSettingsView = (
   record: OnboardingAutomationSettingsRecord,
-): OnboardingAutomationSettingsView => ({ ...record });
+): OnboardingAutomationSettingsView => {
+  const { clientKeys, employeeIdSeries, ...rest } = record;
+  const organizationIds = [...new Set([...Object.keys(clientKeys), ...Object.keys(employeeIdSeries)])];
+  return {
+    ...rest,
+    clientLinks: organizationIds.map((organizationId) => ({
+      organizationId,
+      clientId: clientKeys[organizationId] ?? '',
+      employeeIdCode: employeeIdSeries[organizationId]?.code ?? null,
+      nextEmployeeNumber: employeeIdSeries[organizationId]?.next ?? null,
+    })),
+  };
+};

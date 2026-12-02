@@ -38,6 +38,12 @@ export class Offer extends TenantScopedEntity {
   @Column({ type: 'date', nullable: true })
   partTimeEndDate!: string | null;
 
+  // The monthly salary in the OTHER of USD/PKR. The onboarding workflow's
+  // letters and salary calculation need both currencies (Tethr letters print
+  // PKR, client-side ones USD), so HR states the equivalent on the offer.
+  @Column({ type: 'numeric', precision: 14, scale: 2, nullable: true })
+  equivalentMonthlySalary!: string | null;
+
   @Column({ type: 'jsonb', default: () => "'[]'" })
   extras!: { readonly label: string; readonly value: string }[];
 

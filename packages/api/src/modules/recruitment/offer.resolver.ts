@@ -43,6 +43,7 @@ export class OfferResolver {
       employmentBasis: (input.employmentBasis ?? null) as EmploymentBasis | null,
       partTimeStartDate: input.partTimeStartDate ?? null,
       partTimeEndDate: input.partTimeEndDate ?? null,
+      equivalentMonthlySalary: input.equivalentMonthlySalary ?? null,
       extras: input.extras ?? [],
       notes: input.notes ?? null,
     });
@@ -93,6 +94,8 @@ export class OfferResolver {
       employmentBasis: record.offer.employmentBasis,
       partTimeStartDate: record.offer.partTimeStartDate,
       partTimeEndDate: record.offer.partTimeEndDate,
+      equivalentMonthlySalary:
+        record.offer.equivalentMonthlySalary === null ? null : Number(record.offer.equivalentMonthlySalary),
       extras: record.offer.extras.map((extra) => ({ label: extra.label, value: extra.value })),
       status: record.offer.status,
       sentAt: record.offer.sentAt?.toISOString() ?? null,

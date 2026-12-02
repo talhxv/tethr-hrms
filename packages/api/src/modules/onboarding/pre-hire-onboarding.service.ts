@@ -22,6 +22,7 @@ import type { User } from '../../core/auth/user.entity';
 import { AuthorizationService } from '../../core/authz/authz.service';
 import { PERMISSIONS } from '../../core/authz/permissions';
 import { DomainEventPublisher } from '../../core/events/domain-event-publisher.service';
+import { NotificationService } from '../../core/notifications/notification.service';
 import { PlatformScopeService } from '../../core/tenancy/platform-scope.service';
 import { TenantContextService } from '../../core/tenancy/tenant-context.service';
 import { TenantScopedRepository } from '../../core/tenancy/tenant-scoped.repository';
@@ -30,6 +31,12 @@ import { FormsService } from '../forms/forms.service';
 import { OrganizationService } from '../organization/organization.service';
 import { OfferService } from '../recruitment/offer.service';
 
+import {
+  formatEmployeeNumber,
+  isPlaceholderEmployeeNumber,
+  nextSequence,
+  seriesPrefix,
+} from './employee-number';
 import { OnboardingAutomationRun } from './entities/onboarding-automation-run.entity';
 import { OnboardingCase } from './entities/onboarding-case.entity';
 import { OnboardingAutomationService } from './onboarding-automation.service';
@@ -44,6 +51,8 @@ export type HrOnboardingView = {
   readonly runs: readonly OnboardingAutomationRun[];
   readonly invite: InviteLink | null;
   readonly automationReady: boolean;
+  // Whether "Email portal invite" really sends (email is configured).
+  readonly inviteEmailAvailable: boolean;
 };
 
 export type InviteDescription = {
@@ -88,6 +97,7 @@ export class PreHireOnboardingService {
     private readonly directory: EmployeeDirectoryService,
     private readonly invites: PreHireInviteService,
     private readonly automation: OnboardingAutomationService,
+    private readonly notifications: NotificationService,
   ) {}
 
   // ======== Opening a case (offer.sent consumer; hiring workspace, as sender) ========
@@ -134,6 +144,7 @@ export class PreHireOnboardingService {
             startDate: offer.startDate,
             probationDays: offer.probationDays,
             noticePeriodDays: offer.noticePeriodDays,
+            ...monthlySalaries(offer.baseSalary, offer.salaryCurrency, offer.equivalentMonthlySalary),
             employmentBasis: offer.employmentBasis,
             partTimeStartDate: offer.partTimeStartDate,
             partTimeEndDate: offer.partTimeEndDate,
@@ -148,11 +159,17 @@ export class PreHireOnboardingService {
           resourceId: created.id,
           after: { offerId, userId: user.id },
         });
-        // With the workflow connected it generates the offer letter and hr@
-        // emails it with the portal invite straight away; otherwise HR copies
-        // the invite link by hand.
+        // With the workflow connected it makes the offer letter and saves the
+        // email as a Gmail draft for HR to review and send. If something the
+        // workflow needs is missing, the step is recorded as blocked with the
+        // reason instead of being sent to stop half-way.
         if (await this.automation.isReadyFor(hiringOrganizationId)) {
-          await this.automation.requestRun(created, 'offer', sentByUserId);
+          const blocker = await this.automation.workflowBlocker(created, 'offer');
+          if (blocker) {
+            await this.automation.recordBlockedRun(created, 'offer', sentByUserId, blocker);
+          } else {
+            await this.automation.requestRun(created, 'offer', sentByUserId);
+          }
         }
         return created;
       },
@@ -182,6 +199,7 @@ export class PreHireOnboardingService {
               ? this.invites.linkFor(onboarding)
               : null,
           automationReady: await this.automation.isReadyFor(onboarding.hiringOrganizationId),
+          inviteEmailAvailable: this.notifications.emailDelivers,
         };
       },
     );
@@ -214,6 +232,72 @@ export class PreHireOnboardingService {
     });
   }
 
+  // The two monthly salaries the workflow needs ("Salary (USD)" / "Salary
+  // (PKR)"). HR fills or corrects them here before running a step.
+  async setSalaries(offerId: string, monthlySalaryUsd: number, monthlySalaryPkr: number): Promise<OnboardingCase> {
+    return this.inEmployer(offerId, 'set the salaries of a hire', async (onboarding) => {
+      if (!(monthlySalaryUsd > 0) || !(monthlySalaryPkr > 0)) {
+        throw new ValidationFailedError('Both monthly salaries must be more than zero.');
+      }
+      const before = { usd: onboarding.monthlySalaryUsd, pkr: onboarding.monthlySalaryPkr };
+      onboarding.monthlySalaryUsd = monthlySalaryUsd.toFixed(2);
+      onboarding.monthlySalaryPkr = monthlySalaryPkr.toFixed(2);
+      const saved = await this.cases.save(onboarding);
+      await this.audit.record({
+        action: 'setSalaries',
+        resourceType: 'onboarding_case',
+        resourceId: saved.id,
+        before,
+        after: { usd: saved.monthlySalaryUsd, pkr: saved.monthlySalaryPkr },
+      });
+      return saved;
+    });
+  }
+
+  // Emails the candidate their portal invite from the HRMS. The offer letter
+  // itself goes out from Gmail (the workflow only drafts it), so this is sent
+  // once HR has sent that draft.
+  async emailPortalInvite(offerId: string): Promise<{ readonly sentTo: string; readonly expiresAt: Date }> {
+    if (!this.notifications.emailDelivers) {
+      throw new ValidationFailedError(
+        'Email is not set up on the server yet. Copy the invite link and send it to them yourself.',
+      );
+    }
+    return this.inEmployer(offerId, 'email a pre-hire portal invite', async (onboarding) => {
+      if (onboarding.status !== 'invited') {
+        throw new ValidationFailedError('They have already answered the offer.');
+      }
+      if (onboarding.firstSignedInAt) {
+        throw new ValidationFailedError('They have already set up their login.');
+      }
+      const invite = this.invites.linkFor(onboarding);
+      if (!invite) {
+        throw new ValidationFailedError('The offer has expired. Extend it first, then send the invite.');
+      }
+      await this.notifications.send({
+        channel: 'email',
+        to: onboarding.personalEmail,
+        templateKey: 'preHireInvite',
+        data: {
+          candidateName: splitFirstName(onboarding.candidateName),
+          employerName: onboarding.employerName,
+          jobTitle: onboarding.jobTitle,
+          inviteUrl: invite.url,
+          validUntil: new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'Asia/Karachi' }).format(
+            invite.expiresAt,
+          ),
+        },
+      });
+      await this.audit.record({
+        action: 'emailInvite',
+        resourceType: 'onboarding_case',
+        resourceId: onboarding.id,
+        after: { expiresAt: invite.expiresAt.toISOString() },
+      });
+      return { sentTo: onboarding.personalEmail, expiresAt: invite.expiresAt };
+    });
+  }
+
   // Extend an unanswered offer by another validity window (it also revives one
   // that ran out). While the candidate has not set up their login, the invite
   // link is replaced too (the old one stops working) and returned.
@@ -235,18 +319,6 @@ export class PreHireOnboardingService {
         invite: saved.firstSignedInAt ? null : this.invites.linkFor(saved),
         validUntil: saved.inviteExpiresAt,
       };
-    });
-  }
-
-  // The Employee ID the contract and bank letter print (e.g. TTR-045).
-  async setEmployeeNumber(offerId: string, employeeNumber: string): Promise<string> {
-    const userId = this.requireUserId();
-    return this.inEmployer(offerId, 'set the employee ID of a hire', async (onboarding) => {
-      if (!onboarding.employeeId) {
-        throw new ValidationFailedError('The employee record is created when they accept the offer.');
-      }
-      const saved = await this.employees.changeEmployeeNumber(onboarding.employeeId, employeeNumber, userId);
-      return saved.employeeNumber;
     });
   }
 
@@ -464,6 +536,16 @@ export class PreHireOnboardingService {
     if (onboarding.userId) {
       await this.auth.updateUserEmployeeLink(toId<UserId>(onboarding.userId), employeeId);
     }
+    // The hire now has an employee record with a placeholder number: give it
+    // its real one. Not being able to is not a failure of the hire: the
+    // contract step tries again, and says what is missing.
+    try {
+      await this.ensureEmployeeNumber(onboarding);
+    } catch (error) {
+      this.logger.warn(
+        `No employee ID made for onboarding ${onboarding.id}: ${error instanceof Error ? error.message : 'unknown'}`,
+      );
+    }
   }
 
   // form.submitted (employee intake) → tick the form step for the hire it
@@ -501,11 +583,41 @@ export class PreHireOnboardingService {
       throw new ValidationFailedError('This step needs their onboarding form (CNIC, address, bank details).');
     }
     if (step === 'contract') {
-      const employee = await this.directory.getById(toId<EmployeeId>(onboarding.employeeId));
-      if (!employee || /^EMP-/i.test(employee.employeeNumber)) {
-        throw new ValidationFailedError('Set their Employee ID first: the contract prints it.');
+      // The contract prints the Employee ID, so it is made now if it was not
+      // made when they accepted.
+      await this.ensureEmployeeNumber(onboarding);
+    }
+  }
+
+  // The hire's real Employee ID, in the employer's series (TE-PWR-0013 …).
+  // Made once, then left alone; a number taken by a simultaneous hire is
+  // skipped and the next one tried.
+  private async ensureEmployeeNumber(onboarding: OnboardingCase): Promise<string> {
+    if (!onboarding.employeeId) {
+      throw new ValidationFailedError('The employee record is created when they accept the offer.');
+    }
+    const employeeId = toId<EmployeeId>(onboarding.employeeId);
+    const employee = await this.directory.getById(employeeId);
+    if (!employee) throw new NotFoundError('Employee not found', { employeeId });
+    if (!isPlaceholderEmployeeNumber(employee.employeeNumber)) return employee.employeeNumber;
+
+    const series = await this.automation.employeeIdSeriesFor(onboarding);
+    if (!series) {
+      throw new ValidationFailedError(
+        `${onboarding.employerName} has no employee ID code yet. Add it in Settings → Automations (for example PWR), then try again.`,
+      );
+    }
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const used = await this.directory.numbersWithPrefix(seriesPrefix(series.code));
+      const candidate = formatEmployeeNumber(series.code, nextSequence(used, series.code, series.next));
+      try {
+        const saved = await this.employees.changeEmployeeNumber(employeeId, candidate, null);
+        return saved.employeeNumber;
+      } catch (error) {
+        if (!(error instanceof ConflictError) || attempt === 4) throw error;
       }
     }
+    throw new ConflictError('Could not make an employee ID. Try again.');
   }
 
   private async resolveInvite(token: string): Promise<{ onboarding: OnboardingCase; user: User }> {
@@ -596,3 +708,24 @@ export class PreHireOnboardingService {
     return userId;
   }
 }
+
+// The case's two monthly salaries from the offer: its own amount (annual ÷ 12)
+// in its currency, and the stated equivalent in the other of USD/PKR.
+export const monthlySalaries = (
+  annualSalary: string,
+  currency: string,
+  equivalentMonthly: string | null,
+): { monthlySalaryUsd: string | null; monthlySalaryPkr: string | null } => {
+  const own = (Math.round((Number(annualSalary) / 12) * 100) / 100).toFixed(2);
+  const other = equivalentMonthly !== null && Number(equivalentMonthly) > 0 ? Number(equivalentMonthly).toFixed(2) : null;
+  switch (currency.toUpperCase()) {
+    case 'USD':
+      return { monthlySalaryUsd: own, monthlySalaryPkr: other };
+    case 'PKR':
+      return { monthlySalaryUsd: other, monthlySalaryPkr: own };
+    default:
+      return { monthlySalaryUsd: null, monthlySalaryPkr: null };
+  }
+};
+
+const splitFirstName = (fullName: string): string => fullName.trim().split(/\s+/)[0] ?? fullName;

@@ -6,7 +6,9 @@
 export type NotificationTemplateKey =
   | 'hiringRequestSubmitted'
   | 'hiringRequestUpdated'
-  | 'applicationReceived';
+  | 'applicationReceived'
+  | 'preHireInvite'
+  | 'onboardingDocumentsReady';
 
 export type EmailTemplate = {
   readonly subject: string;
@@ -15,6 +17,20 @@ export type EmailTemplate = {
 
 const text = (data: Readonly<Record<string, unknown>>, key: string, fallback: string): string =>
   typeof data[key] === 'string' && data[key] !== '' ? (data[key] as string) : fallback;
+
+// Slack reads <, > and & as markup, so text from outside is escaped: a name must
+// not be able to ping a channel or disguise a link.
+const slackEscape = (value: string): string =>
+  value.replace(/\s+/g, ' ').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// A link line, or null when the document is not there. Only web addresses are
+// linked, and the characters that would end a Slack link early are encoded.
+const slackLink = (data: Readonly<Record<string, unknown>>, key: string, label: string): string | null => {
+  const url = typeof data[key] === 'string' ? (data[key] as string).trim() : '';
+  if (!/^https?:\/\//i.test(url)) return null;
+  const safe = url.replace(/&/g, '&amp;').replace(/</g, '%3C').replace(/>/g, '%3E').replace(/\|/g, '%7C');
+  return `<${safe}|${label}>`;
+};
 
 export const renderEmail = (
   templateKey: NotificationTemplateKey,
@@ -39,6 +55,27 @@ export const renderEmail = (
           `Thanks for applying for ${text(data, 'positionTitle', 'the role')}. We have your details and CV, and the team will be in touch if there is a fit.`,
         ].join('\n'),
       };
+    case 'preHireInvite':
+      return {
+        subject: `Your onboarding with ${text(data, 'employerName', 'Tethr')}`,
+        text: [
+          `Hi ${text(data, 'candidateName', 'there')},`,
+          '',
+          `Your offer from ${text(data, 'employerName', 'Tethr')} for the role of ${text(data, 'jobTitle', 'your new role')} has been sent to you by email.`,
+          '',
+          'To accept it and complete your onboarding, set up your login here:',
+          text(data, 'inviteUrl', ''),
+          '',
+          `The link and the offer are valid until ${text(data, 'validUntil', 'the date in your offer letter')}. Please do not share this link: it is personal to you.`,
+          '',
+          'Tethr HR',
+        ].join('\n'),
+      };
+    case 'onboardingDocumentsReady':
+      return {
+        subject: `Documents ready for review: ${text(data, 'candidateName', 'a new hire')}`,
+        text: `The contract, NDA and salary letter for ${text(data, 'candidateName', 'a new hire')} are ready for HR review.`,
+      };
     case 'hiringRequestUpdated':
       return {
         subject: `Hiring request is now ${text(data, 'status', 'updated')}: ${text(data, 'positionTitle', 'an untitled role')}`,
@@ -60,6 +97,22 @@ export const renderSlack = (
       return `:briefcase: New hiring request: *${text(data, 'positionTitle', 'untitled role')}* (${text(data, 'hiringRequestId', 'unknown')})`;
     case 'applicationReceived':
       return `:inbox_tray: Application from *${text(data, 'candidateName', 'a candidate')}* for *${text(data, 'positionTitle', 'a role')}*`;
+    case 'onboardingDocumentsReady': {
+      const salaryLetter = slackLink(data, 'salaryLetterUrl', 'Salary account letter');
+      const note = slackEscape(text(data, 'note', ''));
+      const lines = [
+        `:page_facing_up: *Documents ready for review:* ${slackEscape(text(data, 'candidateName', 'a new hire'))}, ${slackEscape(text(data, 'jobTitle', 'new role'))} at ${slackEscape(text(data, 'employerName', 'the employer'))}`,
+        slackLink(data, 'contractUrl', 'Contract'),
+        slackLink(data, 'ndaUrl', 'NDA'),
+        salaryLetter ?? `Salary account letter: not made${note === '' ? '' : ` (${note})`}`,
+        slackLink(data, 'documentsFolderUrl', 'Open their Drive folder'),
+        'HR manager: please open each document, check it, and send it on.',
+      ];
+      return lines.filter((line): line is string => line !== null).join('\n');
+    }
+    case 'preHireInvite':
+      // Never post the link itself: it is a credential.
+      return `:envelope: Onboarding portal invite emailed to *${text(data, 'candidateName', 'a candidate')}*`;
     case 'hiringRequestUpdated':
       return `:arrows_counterclockwise: Hiring request *${text(data, 'positionTitle', 'untitled role')}* is now *${text(data, 'status', 'updated')}* (${text(data, 'hiringRequestId', 'unknown')})`;
   }
