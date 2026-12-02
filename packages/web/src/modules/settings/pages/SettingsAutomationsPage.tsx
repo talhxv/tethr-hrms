@@ -1,5 +1,5 @@
 import { useMutation } from '@apollo/client';
-import { IconChevronRight, IconCopy, IconLock, IconPencil, IconPlus } from '@tabler/icons-react';
+import { IconAlertTriangle, IconChevronRight, IconCopy, IconLock, IconPencil, IconPlus } from '@tabler/icons-react';
 import { useEffect, useState, type FormEvent } from 'react';
 
 import { useQuery } from '../../../app/apollo-hooks';
@@ -82,7 +82,7 @@ export const SettingsAutomationsPage = () => {
   const { theme } = useTheme();
   const confirm = useConfirm();
   const canManage = user?.roleKeys.includes('tethrAdmin') === true;
-  const { data, loading } = useQuery<SettingsData>(ONBOARDING_AUTOMATION_SETTINGS_QUERY, {
+  const { data, loading, error: loadError } = useQuery<SettingsData>(ONBOARDING_AUTOMATION_SETTINGS_QUERY, {
     skip: !canManage,
   });
   const [save, { loading: saving }] = useMutation(UPDATE_ONBOARDING_AUTOMATION_SETTINGS_MUTATION, {
@@ -355,6 +355,12 @@ export const SettingsAutomationsPage = () => {
             description="Only a Tethr administrator can connect automations."
             icon={IconLock}
             title="Admins only"
+          />
+        ) : loadError && !settings ? (
+          <EmptyState
+            description="The server did not answer the request for these settings. If the API was just updated, redeploy it and reload this page."
+            icon={IconAlertTriangle}
+            title="Could not load automations"
           />
         ) : loading || !settings ? (
           <p className="page-subtitle">Loading…</p>
