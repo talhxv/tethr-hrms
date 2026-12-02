@@ -1,5 +1,5 @@
 import { useMutation } from '@apollo/client';
-import { IconCopy, IconLock } from '@tabler/icons-react';
+import { IconCopy, IconLock, IconX } from '@tabler/icons-react';
 import { useEffect, useState, type FormEvent } from 'react';
 
 import { useQuery } from '../../../app/apollo-hooks';
@@ -91,6 +91,10 @@ export const SettingsAutomationsPage = () => {
   const [webhookUrl, setWebhookUrl] = useState('');
   const [clientIds, setClientIds] = useState<Record<string, string>>({});
   const [series, setSeries] = useState<Record<string, SeriesDraft>>({});
+  // Which employers have a row. Starts with the ones already set up; the
+  // others are added from the list below the table, so a long list of
+  // workspaces does not bury the few that matter.
+  const [shown, setShown] = useState<Record<string, boolean>>({});
   const [enabled, setEnabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -101,6 +105,7 @@ export const SettingsAutomationsPage = () => {
     setEnabled(settings.enabled);
     setClientIds(linksToMap(settings.clientLinks));
     setSeries(linksToSeries(settings.clientLinks));
+    setShown(Object.fromEntries(settings.clientLinks.map((link) => [link.organizationId, true])));
   }, [settings]);
 
   // Every workspace a hire can be employed by: this one (internal hires) and
@@ -119,6 +124,17 @@ export const SettingsAutomationsPage = () => {
         })),
     ),
   ];
+  const visibleEmployers = employers.filter((employer) => shown[employer.organizationId]);
+  const addableEmployers = employers.filter((employer) => !shown[employer.organizationId]);
+  // Taking an employer off the list clears its values, so saving removes them.
+  const removeEmployer = (organizationId: string): void => {
+    setShown((current) => ({ ...current, [organizationId]: false }));
+    setClientIds((current) => ({ ...current, [organizationId]: '' }));
+    setSeries((current) => {
+      const { [organizationId]: _removed, ...rest } = current;
+      return rest;
+    });
+  };
   const savedClientIds = settings ? linksToMap(settings.clientLinks) : {};
   const savedSeries = settings ? linksToSeries(settings.clientLinks) : {};
   const clientIdsChanged = employers.some(
@@ -260,71 +276,106 @@ export const SettingsAutomationsPage = () => {
                 Turn on “Run automation” for this workspace
               </label>
 
-              <fieldset className="automation-client-links">
+              <fieldset className="automation-employers">
                 <legend className="field-label">Employers</legend>
                 <p className="field-hint">
-                  The workflow picks letter templates by client. Enter the id its “Switch - Client”
-                  nodes match for each employer. A hire whose employer has no id is stopped here with
-                  a message, instead of the workflow stopping without a word.
+                  Tell the workflow which client each employer is, and how its employee IDs start. A hire
+                  whose employer is missing here is stopped with a message instead of the workflow
+                  stopping without a word.
                 </p>
                 <p className="field-hint">
                   Employee IDs are made automatically, like the Notion sheet’s: TE, the employer’s code,
-                  then a number, for example TE-PWR-0013. Enter the code (PWR, SYN, TET) and the number to
-                  start from. After the first hire it carries on from the highest number in use.
+                  then a number, for example TE-PWR-0013. After the first hire the number carries on from
+                  the highest one in use.
                 </p>
-                {employers.map((employer) => (
-                  <div className="field" key={employer.organizationId}>
-                    <label htmlFor={`workflow-client-${employer.organizationId}`}>{employer.label}</label>
-                    <input
-                      autoComplete="off"
-                      id={`workflow-client-${employer.organizationId}`}
-                      name={`workflow-client-${employer.organizationId}`}
-                      placeholder="Not linked"
-                      spellCheck={false}
-                      value={clientIds[employer.organizationId] ?? ''}
-                      onChange={(event) => {
-                        const next = event.target.value;
-                        setClientIds((current) => ({ ...current, [employer.organizationId]: next }));
-                      }}
-                    />
-                    <div className="automation-id-series">
-                      <label htmlFor={`employee-id-code-${employer.organizationId}`}>ID code</label>
-                      <input
-                        autoCapitalize="characters"
-                        autoComplete="off"
-                        id={`employee-id-code-${employer.organizationId}`}
-                        maxLength={6}
-                        name={`employee-id-code-${employer.organizationId}`}
-                        placeholder="PWR"
-                        spellCheck={false}
-                        value={series[employer.organizationId]?.code ?? ''}
-                        onChange={(event) => {
-                          const code = event.target.value.toUpperCase();
-                          setSeries((current) => ({
-                            ...current,
-                            [employer.organizationId]: { code, next: current[employer.organizationId]?.next ?? '1' },
-                          }));
-                        }}
-                      />
-                      <label htmlFor={`employee-id-next-${employer.organizationId}`}>Next number</label>
-                      <input
-                        autoComplete="off"
-                        id={`employee-id-next-${employer.organizationId}`}
-                        inputMode="numeric"
-                        name={`employee-id-next-${employer.organizationId}`}
-                        spellCheck={false}
-                        value={series[employer.organizationId]?.next ?? ''}
-                        onChange={(event) => {
-                          const next = event.target.value.replace(/\D/g, '');
-                          setSeries((current) => ({
-                            ...current,
-                            [employer.organizationId]: { code: current[employer.organizationId]?.code ?? '', next },
-                          }));
-                        }}
-                      />
-                    </div>
+
+                {visibleEmployers.length > 0 ? (
+                  <div className="automation-employer-grid">
+                    <span className="automation-employer-head">Employer</span>
+                    <span className="automation-employer-head">Workflow client id</span>
+                    <span className="automation-employer-head">ID code</span>
+                    <span className="automation-employer-head">First number</span>
+                    <span aria-hidden="true" />
+                    {visibleEmployers.map((employer) => (
+                      <div className="automation-employer-row" key={employer.organizationId}>
+                        <span className="automation-employer-name">{employer.label}</span>
+                        <input
+                          aria-label={`${employer.label}: workflow client id`}
+                          autoComplete="off"
+                          name={`workflow-client-${employer.organizationId}`}
+                          spellCheck={false}
+                          value={clientIds[employer.organizationId] ?? ''}
+                          onChange={(event) => {
+                            const next = event.target.value;
+                            setClientIds((current) => ({ ...current, [employer.organizationId]: next }));
+                          }}
+                        />
+                        <input
+                          aria-label={`${employer.label}: employee ID code`}
+                          autoCapitalize="characters"
+                          autoComplete="off"
+                          maxLength={6}
+                          name={`employee-id-code-${employer.organizationId}`}
+                          spellCheck={false}
+                          value={series[employer.organizationId]?.code ?? ''}
+                          onChange={(event) => {
+                            const code = event.target.value.toUpperCase();
+                            setSeries((current) => ({
+                              ...current,
+                              [employer.organizationId]: { code, next: current[employer.organizationId]?.next ?? '1' },
+                            }));
+                          }}
+                        />
+                        <input
+                          aria-label={`${employer.label}: first employee number`}
+                          autoComplete="off"
+                          inputMode="numeric"
+                          name={`employee-id-next-${employer.organizationId}`}
+                          spellCheck={false}
+                          value={series[employer.organizationId]?.next ?? ''}
+                          onChange={(event) => {
+                            const next = event.target.value.replace(/\D/g, '');
+                            setSeries((current) => ({
+                              ...current,
+                              [employer.organizationId]: { code: current[employer.organizationId]?.code ?? '', next },
+                            }));
+                          }}
+                        />
+                        <button
+                          aria-label={`Remove ${employer.label}`}
+                          className="icon-button"
+                          type="button"
+                          onClick={() => removeEmployer(employer.organizationId)}
+                        >
+                          <IconX aria-hidden="true" size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
+                        </button>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                ) : (
+                  <p className="field-hint">No employers added yet.</p>
+                )}
+
+                {addableEmployers.length > 0 ? (
+                  <div className="automation-employer-add">
+                    <select
+                      aria-label="Add an employer"
+                      name="add-employer"
+                      value=""
+                      onChange={(event) => {
+                        const organizationId = event.target.value;
+                        if (organizationId !== '') setShown((current) => ({ ...current, [organizationId]: true }));
+                      }}
+                    >
+                      <option value="">Add an employer…</option>
+                      {addableEmployers.map((employer) => (
+                        <option key={employer.organizationId} value={employer.organizationId}>
+                          {employer.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
               </fieldset>
 
               <div className="field">

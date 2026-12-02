@@ -3188,7 +3188,7 @@ button,
   gap: var(--hrms-space-2);
 }
 
-.automation-client-links {
+.automation-employers {
   display: flex;
   flex-direction: column;
   gap: var(--hrms-space-3);
@@ -3198,8 +3198,77 @@ button,
   min-width: 0;
 }
 
-.automation-client-links > .field-hint {
+.automation-employers > .field-hint {
   margin: 0;
+}
+
+/* One row per employer: its name, then the three values, then a remove button. */
+.automation-employer-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(0, 0.7fr) minmax(0, 0.8fr) 32px;
+  gap: var(--hrms-space-2) var(--hrms-space-3);
+  align-items: center;
+}
+
+.automation-employer-row {
+  display: contents;
+}
+
+.automation-employer-head {
+  color: var(--hrms-color-text-tertiary);
+  font-size: var(--hrms-font-size-xs);
+  font-weight: var(--hrms-font-weight-medium);
+}
+
+.automation-employer-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--hrms-color-text-primary);
+  font-weight: var(--hrms-font-weight-medium);
+}
+
+.automation-employer-grid input,
+.automation-employer-add select {
+  height: 32px;
+  min-width: 0;
+  padding: 0 var(--hrms-space-3);
+  color: var(--hrms-color-text-primary);
+  background: var(--hrms-color-background-secondary);
+  border: 1px solid var(--hrms-color-border-medium);
+  border-radius: var(--hrms-radius-sm);
+}
+
+.automation-employer-grid input {
+  width: 100%;
+}
+
+.automation-employer-add select {
+  max-width: 100%;
+}
+
+.automation-employer-grid input:focus-visible,
+.automation-employer-add select:focus-visible {
+  outline: 3px solid var(--hrms-color-border-blue);
+  outline-offset: 1px;
+}
+
+@media (max-width: 760px) {
+  .automation-employer-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px;
+  }
+
+  .automation-employer-head {
+    display: none;
+  }
+
+  .automation-employer-name {
+    grid-column: 1 / -1;
+    margin-top: var(--hrms-space-2);
+  }
+
+  .automation-employer-row > input:first-of-type {
+    grid-column: 1 / -1;
+  }
 }
 
 .automation-callback code {
