@@ -28,6 +28,7 @@ import { EngagementModule } from './modules/engagement/engagement.module';
 import { ExpensesModule } from './modules/expenses/expenses.module';
 import { FinanceModule } from './modules/finance';
 import { FormsModule } from './modules/forms/forms.module';
+import { LeadsModule } from './modules/leads/leads.module';
 import { LeaveModule } from './modules/leave/leave.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { OrganizationModule } from './modules/organization/organization.module';
@@ -80,6 +81,7 @@ import { RecruitmentModule } from './modules/recruitment/recruitment.module';
     ExpensesModule,
     BenefitsModule,
     OnboardingModule,
+    LeadsModule,
   ],
   providers: [HealthResolver],
 })

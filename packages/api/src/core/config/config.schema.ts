@@ -61,6 +61,15 @@ const configObjectSchema = z.object({
   // How long an offer stands (its letter's "valid until"). The portal invite
   // expires with it: an offer nobody answers in time dies, and HR can extend it.
   PRE_HIRE_OFFER_VALID_DAYS: z.coerce.number().int().positive().default(2),
+  // The shared secret the tethrhq.com server sends when it records a Book a
+  // call lead. Unset, the website endpoints refuse every request.
+  WEBSITE_LEADS_TOKEN: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() || undefined)
+    .pipe(z.string().min(32, 'WEBSITE_LEADS_TOKEN must be at least 32 characters').optional()),
+  // Where the web app is served, for links in team alerts.
+  WEB_APP_URL: z.string().url().default('https://app.tethrhq.com'),
 
   // A weak JWT secret is a security hole; require real entropy.
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),

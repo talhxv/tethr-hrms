@@ -8,7 +8,9 @@ export type NotificationTemplateKey =
   | 'hiringRequestUpdated'
   | 'applicationReceived'
   | 'preHireInvite'
-  | 'onboardingDocumentsReady';
+  | 'onboardingDocumentsReady'
+  | 'leadCaptured'
+  | 'leadBooked';
 
 export type EmailTemplate = {
   readonly subject: string;
@@ -30,6 +32,27 @@ const slackLink = (data: Readonly<Record<string, unknown>>, key: string, label: 
   if (!/^https?:\/\//i.test(url)) return null;
   const safe = url.replace(/&/g, '&amp;').replace(/</g, '%3C').replace(/>/g, '%3E').replace(/\|/g, '%7C');
   return `<${safe}|${label}>`;
+};
+
+// Slack reads <, > and & as markup, so text a website visitor typed is escaped:
+// a company name must not be able to ping a channel or disguise a link.
+const slackText = (
+  data: Readonly<Record<string, unknown>>,
+  key: string,
+  fallback: string,
+): string =>
+  text(data, key, fallback)
+    .replace(/\s+/g, ' ')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+// Slack shows this in each reader's own time zone; the ISO text is the fallback.
+const slackTime = (isoTime: string): string => {
+  const seconds = Math.floor(Date.parse(isoTime) / 1000);
+  return Number.isFinite(seconds)
+    ? `<!date^${seconds}^{date_short_pretty} at {time}|${isoTime}>`
+    : 'an unknown time';
 };
 
 export const renderEmail = (
@@ -76,6 +99,16 @@ export const renderEmail = (
         subject: `Documents ready for review: ${text(data, 'candidateName', 'a new hire')}`,
         text: `The contract, NDA and salary letter for ${text(data, 'candidateName', 'a new hire')} are ready for HR review.`,
       };
+    case 'leadCaptured':
+      return {
+        subject: `New lead: ${text(data, 'company', 'a company')}`,
+        text: `${text(data, 'name', 'Someone')} from ${text(data, 'company', 'a company')} asked for a call.`,
+      };
+    case 'leadBooked':
+      return {
+        subject: `Call booked: ${text(data, 'company', 'a company')}`,
+        text: `${text(data, 'name', 'Someone')} from ${text(data, 'company', 'a company')} booked a call.`,
+      };
     case 'hiringRequestUpdated':
       return {
         subject: `Hiring request is now ${text(data, 'status', 'updated')}: ${text(data, 'positionTitle', 'an untitled role')}`,
@@ -93,6 +126,22 @@ export const renderSlack = (
   data: Readonly<Record<string, unknown>>,
 ): string => {
   switch (templateKey) {
+    case 'leadCaptured':
+      return [
+        `:telephone_receiver: New lead${data.verified === false ? ' (unverified)' : ''}: *${slackText(data, 'name', 'someone')}*, ${slackText(data, 'title', 'no title')} at *${slackText(data, 'company', 'a company')}*`,
+        `Email: ${slackText(data, 'email', 'none')}`,
+        `Challenge: ${slackText(data, 'challenge', 'not given')}`,
+        `Hiring: ${slackText(data, 'headcount', 'not given')} · Timeline: ${slackText(data, 'timeline', 'not given')}`,
+        `<${text(data, 'leadUrl', '')}|Open in the HRMS>`,
+      ].join('\n');
+    case 'leadBooked':
+      return [
+        `:calendar: Call booked: *${slackText(data, 'name', 'someone')}* at *${slackText(data, 'company', 'a company')}*, ${slackTime(text(data, 'callStartsAt', ''))}`,
+        ...(text(data, 'meetingLink', '') === ''
+          ? []
+          : [`<${text(data, 'meetingLink', '')}|Join the meeting>`]),
+        `<${text(data, 'leadUrl', '')}|Open in the HRMS>`,
+      ].join('\n');
     case 'hiringRequestSubmitted':
       return `:briefcase: New hiring request: *${text(data, 'positionTitle', 'untitled role')}* (${text(data, 'hiringRequestId', 'unknown')})`;
     case 'applicationReceived':

@@ -27,6 +27,7 @@ import {
   SHORTLIST_ENTRY_REPOSITORY,
   SHORTLIST_REPOSITORY,
 } from './ats.tokens';
+import { CareersFeedController } from './careers-feed.controller';
 import { ApplicationIntakeConsumer } from './consumers/application-intake.consumer';
 import { HiringRequestSubmittedConsumer } from './consumers/hiring-request-submitted.consumer';
 import { HiringRequestUpdatedConsumer } from './consumers/hiring-request-updated.consumer';
@@ -82,6 +83,7 @@ import { ShortlistService } from './shortlist.service';
     FormsModule,
     AssignmentModule,
   ],
+  controllers: [CareersFeedController],
   providers: [
     RecruitmentService,
     RecruitmentResolver,

@@ -1,6 +1,7 @@
 import { useApolloClient, useLazyQuery } from '@apollo/client';
 import type { PortalKind, WorkspaceBrandColor } from '@hrms/shared';
 import {
+  IconAddressBook,
   IconArrowsRightLeft,
   IconBriefcase,
   IconBuildingCommunity,
@@ -31,6 +32,7 @@ import {
   IconCalendarEvent,
   IconListCheck,
   IconUsers,
+  IconWorld,
   IconUsersGroup,
   IconX,
   type TablerIcon,
@@ -101,6 +103,7 @@ const tethrNavigation: readonly NavigationEntry[] = [
     icon: IconBriefcase,
     items: [
       { label: 'Requests', to: '/hiring', icon: IconBriefcase },
+      { label: 'Job postings', to: '/hiring/postings', icon: IconWorld },
       { label: 'Candidates', to: '/hiring/candidates', icon: IconUsers },
       { label: 'Shortlists', to: '/hiring/shortlists', icon: IconListCheck },
       { label: 'Interviews', to: '/hiring/interviews', icon: IconCalendarEvent },
@@ -117,6 +120,7 @@ const tethrNavigation: readonly NavigationEntry[] = [
       { label: 'Expenses', to: '/expenses', icon: IconReceipt },
     ],
   },
+  { kind: 'link', label: 'Leads', to: '/leads', icon: IconAddressBook },
   {
     kind: 'group',
     label: 'Engage',
@@ -340,8 +344,16 @@ export const AppShell = () => {
           user?.roleKeys.includes('clientMember'),
       );
     }
-    // The candidate pool, shortlists and interviews are Tethr-only data.
+    // Website leads are for Tethr admin and HR.
+    if (item.to === '/leads') {
+      return Boolean(
+        user?.roleKeys.includes('tethrAdmin') || user?.roleKeys.includes('tethrHr'),
+      );
+    }
+    // Job postings, the candidate pool, shortlists and interviews are
+    // Tethr-only data.
     if (
+      item.to === '/hiring/postings' ||
       item.to === '/hiring/candidates' ||
       item.to === '/hiring/shortlists' ||
       item.to === '/hiring/interviews'
@@ -362,6 +374,7 @@ export const AppShell = () => {
   };
   const visibleNavigation: readonly NavigationEntry[] = navigation
     .filter((entry) => entry.kind !== 'link' || entry.to !== '/compensation' || canViewCompensation)
+    .filter((entry) => entry.kind !== 'link' || entry.to !== '/leads' || isVisibleItem(entry))
     .map((entry): NavigationEntry => {
       if (entry.kind === 'link') return entry;
       // Workspace users live in /settings/members now, not in the People strip.

@@ -327,6 +327,25 @@ export class OfferService {
           resourceId: offer.id,
         },
         async () => {
+          // A posting Tethr HR posted directly has no requisition to close: the
+          // hire fills the position matching the posting's title in the
+          // workspace they join, created if it does not exist yet.
+          if (posting.sourceHiringRequestId === null) {
+            const position = await this.positions.ensureByTitle(posting.title, manager);
+            await this.positions.setStatus(position.id, 'filled', manager);
+            await this.assignments.create(
+              {
+                employeeId: toId<EmployeeId>(employee.id),
+                positionId: toId<PositionId>(position.id),
+                validFrom: offer.startDate,
+                assignmentType: 'primary',
+                isPrimary: true,
+                reportsToEmployeeId: null,
+              },
+              manager,
+            );
+            return;
+          }
           const filled = await this.recruitment.updateHiringRequest({
             hiringRequestId: toId<HiringRequestId>(posting.sourceHiringRequestId),
             status: 'filled',

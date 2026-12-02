@@ -24,6 +24,7 @@ import { PayrollRunDetailPage } from '../modules/finance/payroll/pages/PayrollRu
 import { ApplyPage } from '../modules/forms/pages/ApplyPage';
 import { EmployeeIntakePage } from '../modules/forms/pages/EmployeeIntakePage';
 import { OnboardingIntakePage } from '../modules/forms/pages/OnboardingIntakePage';
+import { LeadsPage } from '../modules/leads/pages/LeadsPage';
 import { LeaveTriagePage } from '../modules/leave/pages/LeaveTriagePage';
 import { PreHireFormPage } from '../modules/onboarding/pages/PreHireFormPage';
 import { PreHireInvitePage } from '../modules/onboarding/pages/PreHireInvitePage';
@@ -31,6 +32,7 @@ import { PreHirePortalPage } from '../modules/onboarding/pages/PreHirePortalPage
 import { CandidatesPage } from '../modules/recruitment/pages/CandidatesPage';
 import { HiringRequestsPage } from '../modules/recruitment/pages/HiringRequestsPage';
 import { InterviewsPage } from '../modules/recruitment/pages/InterviewsPage';
+import { JobPostingsPage } from '../modules/recruitment/pages/JobPostingsPage';
 import { ShortlistsPage } from '../modules/recruitment/pages/ShortlistsPage';
 import { EmployeeWorkspacePage } from '../modules/self-service/pages/EmployeeWorkspacePage';
 import { MyProfilePage } from '../modules/self-service/pages/MyProfilePage';
@@ -148,6 +150,8 @@ export const AppRouter = () => (
               <RequirePortal portals={['tethr']} roleKeys={['tethrAdmin', 'tethrHr']} />
             }
           >
+            <Route path="/leads" element={<LeadsPage />} />
+            <Route path="/hiring/postings" element={<JobPostingsPage />} />
             <Route path="/hiring/candidates" element={<CandidatesPage />} />
             <Route path="/hiring/shortlists" element={<ShortlistsPage />} />
             <Route path="/hiring/interviews" element={<InterviewsPage />} />
