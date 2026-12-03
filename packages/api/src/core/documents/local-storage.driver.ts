@@ -48,6 +48,11 @@ export const resolveLocalStoragePath = (storageKey: string): string => {
 export class LocalStorageDriver implements StorageDriver {
   constructor(private readonly config: ConfigService) {}
 
+  async ensureBucket(): Promise<'skipped'> {
+    // The local driver writes under .local-storage; there is no bucket.
+    return 'skipped';
+  }
+
   async createSignedUpload(input: CreateSignedUploadInput): Promise<SignedUpload> {
     const expiresAtMs = this.expiresAtMs();
     const token = signLocalStorageToken(

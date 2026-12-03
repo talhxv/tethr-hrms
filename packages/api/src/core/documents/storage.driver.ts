@@ -37,10 +37,18 @@ export type StoredObjectInfo = {
   readonly sizeBytes: number;
 };
 
+// What a startup readiness check found. 'skipped' is the local disk driver,
+// which has no bucket to provision.
+export type BucketEnsureResult = 'exists' | 'created' | 'skipped';
+
 export type StorageDriver = {
   createSignedUpload(input: CreateSignedUploadInput): Promise<SignedUpload>;
   createSignedDownload(input: CreateSignedDownloadInput): Promise<SignedDownload>;
   // Existence/metadata check so callers can verify bytes really landed instead
   // of trusting a key a client handed them.
   statObject(storageKey: string): Promise<StoredObjectInfo | null>;
+  // Idempotent: prove the bucket exists, creating it when it is missing and the
+  // environment allows it. A missing bucket is the one storage fault that used
+  // to surface as an unhelpful "could not create an upload link" per request.
+  ensureBucket(): Promise<BucketEnsureResult>;
 };

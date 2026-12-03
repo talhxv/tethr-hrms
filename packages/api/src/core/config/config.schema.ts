@@ -115,6 +115,10 @@ const configObjectSchema = z.object({
   SUPABASE_URL: z.string().url().optional(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1).optional(),
   SUPABASE_STORAGE_BUCKET: z.string().min(1).default('hrms-documents'),
+  // Idempotently create the bucket at startup when it is missing (private).
+  // On by default so a fresh deploy cannot ship with file uploads broken; set
+  // false when the bucket is provisioned by infrastructure and must stay fixed.
+  STORAGE_AUTO_CREATE_BUCKET: envBoolean(true),
   STORAGE_SIGNED_URL_TTL_SECONDS: z.coerce.number().int().positive().default(900),
   // Absolute base the browser can reach the API on; needed by the local
   // storage driver to mint links. Falls back to http://localhost:${PORT}.

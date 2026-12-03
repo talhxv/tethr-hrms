@@ -8,6 +8,7 @@ import { json, urlencoded } from 'express';
 import { AppModule } from './app.module';
 import { DomainExceptionFilter } from './common/errors/domain-exception.filter';
 import { ConfigService } from './core/config/config.service';
+import { StorageService } from './core/documents/storage.service';
 
 // Data-URL image uploads (employee photos, invoice branding) run well past
 // Express's default 100kb body limit, so the default parser is disabled and
@@ -44,6 +45,12 @@ async function bootstrap(): Promise<void> {
 
   // Map domain errors to the right transport response.
   app.useGlobalFilters(new DomainExceptionFilter());
+
+  // Prove object storage is usable before taking traffic. A missing bucket is
+  // created here (when STORAGE_AUTO_CREATE_BUCKET allows it), so the first
+  // candidate never hits a broken CV upload; a bad key/URL is logged clearly
+  // but does not stop the API from serving the rest of the app.
+  await app.get(StorageService).ensureBucketReady();
 
   const port = config.get('PORT');
   await app.listen(port);

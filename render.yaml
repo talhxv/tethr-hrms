@@ -35,6 +35,8 @@ services:
         sync: false
       - key: SUPABASE_STORAGE_BUCKET
         sync: false
+      - key: STORAGE_AUTO_CREATE_BUCKET
+        value: "true"
       - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM

@@ -1,7 +1,10 @@
+import { Logger } from '@nestjs/common';
+
 import { ValidationFailedError } from '../../common/errors';
 import type { ConfigService } from '../config/config.service';
 
 import type {
+  BucketEnsureResult,
   CreateSignedDownloadInput,
   CreateSignedUploadInput,
   SignedDownload,
@@ -19,12 +22,25 @@ type SupabaseSignResponse = {
 // must reject instead of holding a request open forever.
 const STORAGE_REQUEST_TIMEOUT_MS = 10_000;
 
+// Turns an HTTP status into a reason an operator can act on. The bucket and key
+// are server-side facts, so naming them is safe and turns "it just failed" into
+// "provision the bucket" or "rotate the key".
+const reasonFor = (status: number): string => {
+  if (status === 401 || status === 403) return 'the storage key was rejected';
+  if (status === 404) return 'the bucket was not found';
+  if (status === 400) return 'the storage request was rejected';
+  if (status >= 500) return 'storage is unavailable';
+  return `storage returned ${status}`;
+};
+
 // Supabase Storage over its REST API — deliberately not the SDK: the shape we
-// need is two signed-URL endpoints, and keeping it as fetch keeps the API's
-// dependency list untouched. Requires the service-role key (bypasses RLS by
-// design; the bucket itself stays private — every read is a short-lived signed
-// URL minted here, and the key never leaves the server).
+// need is a few signed-URL and bucket endpoints, and keeping it as fetch keeps
+// the API's dependency list untouched. Requires the service-role key (bypasses
+// RLS by design; the bucket itself stays private — every read is a short-lived
+// signed URL minted here, and the key never leaves the server).
 export class SupabaseStorageDriver implements StorageDriver {
+  private readonly logger = new Logger(SupabaseStorageDriver.name);
+
   constructor(private readonly config: ConfigService) {}
 
   async createSignedUpload(input: CreateSignedUploadInput): Promise<SignedUpload> {
@@ -68,16 +84,79 @@ export class SupabaseStorageDriver implements StorageDriver {
       return null;
     }
     if (!response.ok) {
-      throw new ValidationFailedError('Object storage could not stat the object', {
-        status: response.status,
-      });
+      throw new ValidationFailedError(
+        `Object storage could not stat the object (${reasonFor(response.status)})`,
+        { status: response.status },
+      );
     }
     const body = (await response.json()) as { size?: number; metadata?: { size?: number } };
     const size = body.size ?? body.metadata?.size;
     return typeof size === 'number' ? { sizeBytes: size } : null;
   }
 
-  private async post(path: string, payload: unknown, action: string): Promise<SupabaseSignResponse> {
+  // Idempotent bucket provisioning. Runs once at startup (see StorageService);
+  // a bucket that already exists is left untouched, so this is safe on every
+  // deploy. Creating is opt-out so a fresh environment can never ship with a
+  // broken file upload.
+  async ensureBucket(): Promise<BucketEnsureResult> {
+    const bucket = this.bucket();
+    if (await this.bucketExists(bucket)) return 'exists';
+    if (!this.config.get('STORAGE_AUTO_CREATE_BUCKET')) {
+      throw new ValidationFailedError(
+        `Object storage bucket "${bucket}" does not exist and STORAGE_AUTO_CREATE_BUCKET is off`,
+      );
+    }
+    const response = await fetch(`${this.baseUrl()}/bucket`, {
+      method: 'POST',
+      headers: {
+        apikey: this.serviceKey(),
+        authorization: `Bearer ${this.serviceKey()}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ id: bucket, name: bucket, public: false }),
+      signal: AbortSignal.timeout(STORAGE_REQUEST_TIMEOUT_MS),
+    });
+    if (response.ok) {
+      this.logger.log(`Created private object storage bucket "${bucket}"`);
+      return 'created';
+    }
+    const detail = await response.text().catch(() => '');
+    // A concurrent deploy may have created it first; that is success, not a
+    // failure worth blocking on.
+    if (response.status === 400 && /already exists|duplicate/i.test(detail)) return 'exists';
+    this.logger.error(
+      `Could not create storage bucket "${bucket}" (${response.status}): ${detail.slice(0, 500)}`,
+    );
+    throw new ValidationFailedError(
+      `Object storage could not create the bucket "${bucket}" (${reasonFor(response.status)})`,
+      { status: response.status, detail: detail.slice(0, 500) },
+    );
+  }
+
+  private async bucketExists(bucket: string): Promise<boolean> {
+    const serviceKey = this.serviceKey();
+    const response = await fetch(`${this.baseUrl()}/bucket/${encodeURIComponent(bucket)}`, {
+      headers: { apikey: serviceKey, authorization: `Bearer ${serviceKey}` },
+      signal: AbortSignal.timeout(STORAGE_REQUEST_TIMEOUT_MS),
+    });
+    if (response.ok) return true;
+    // Supabase answers 400/404 "Bucket not found" depending on its version.
+    if (response.status === 404 || response.status === 400) return false;
+    const detail = await response.text().catch(() => '');
+    this.logger.error(
+      `Could not check storage bucket "${bucket}" (${response.status}): ${detail.slice(0, 500)}`,
+    );
+    throw new ValidationFailedError(
+      `Object storage could not reach the bucket "${bucket}" (${reasonFor(response.status)})`,
+      { status: response.status, detail: detail.slice(0, 500) },
+    );
+  }
+
+  private async post(
+    path: string,
+    payload: unknown,
+    action: string,
+  ): Promise<SupabaseSignResponse> {
     const serviceKey = this.serviceKey();
     const response = await fetch(`${this.baseUrl()}${path}`, {
       method: 'POST',
@@ -91,10 +170,15 @@ export class SupabaseStorageDriver implements StorageDriver {
     });
     if (!response.ok) {
       const detail = await response.text().catch(() => '');
-      throw new ValidationFailedError(`Object storage could not ${action}`, {
-        status: response.status,
-        detail: detail.slice(0, 500),
-      });
+      // The response body names the exact Supabase failure ("Bucket not found",
+      // "Invalid JWT"); keep it in the API log and out of the public message.
+      this.logger.error(
+        `Storage request failed (${response.status}) ${path}: ${detail.slice(0, 500)}`,
+      );
+      throw new ValidationFailedError(
+        `Object storage could not ${action} (${reasonFor(response.status)})`,
+        { status: response.status, detail: detail.slice(0, 500) },
+      );
     }
     return (await response.json()) as SupabaseSignResponse;
   }
@@ -115,14 +199,13 @@ export class SupabaseStorageDriver implements StorageDriver {
     return key;
   }
 
+  private bucket(): string {
+    return this.config.get('SUPABASE_STORAGE_BUCKET');
+  }
+
   private bucketPath(storageKey: string): string {
-    const bucket = this.config.get('SUPABASE_STORAGE_BUCKET');
-    const key = storageKey
-      .split('/')
-      .filter(Boolean)
-      .map(encodeURIComponent)
-      .join('/');
-    return `${bucket}/${key}`;
+    const key = storageKey.split('/').filter(Boolean).map(encodeURIComponent).join('/');
+    return `${this.bucket()}/${key}`;
   }
 
   // Supabase returns paths relative to /storage/v1; the browser needs absolute.

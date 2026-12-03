@@ -104,4 +104,99 @@ describe('StorageService', () => {
       service.createSignedUpload({ storageKey: 'key.pdf', contentType: 'application/pdf' }),
     ).rejects.toThrow('could not create an upload link');
   });
+
+  it('creates a missing bucket at startup so uploads cannot be blocked by it', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        text: async () => 'Bucket not found',
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ name: 'hrms-documents' }) });
+    jest.spyOn(global, 'fetch').mockImplementation(fetchMock);
+
+    const service = new StorageService(
+      buildConfig({
+        STORAGE_DRIVER: 'supabase',
+        SUPABASE_URL: 'https://project.supabase.co',
+        SUPABASE_SERVICE_ROLE_KEY: 'service-role-key',
+        SUPABASE_STORAGE_BUCKET: 'hrms-documents',
+        STORAGE_AUTO_CREATE_BUCKET: true,
+        STORAGE_SIGNED_URL_TTL_SECONDS: 900,
+      }),
+    );
+
+    await expect(service.ensureBucketReady()).resolves.toBe('created');
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      'https://project.supabase.co/storage/v1/bucket/hrms-documents',
+      expect.objectContaining({ headers: expect.objectContaining({ apikey: 'service-role-key' }) }),
+    );
+    const createCall = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(createCall[0]).toBe('https://project.supabase.co/storage/v1/bucket');
+    expect(createCall[1]).toEqual(
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ id: 'hrms-documents', name: 'hrms-documents', public: false }),
+      }),
+    );
+  });
+
+  it('leaves an existing bucket untouched', async () => {
+    const fetchMock = jest.fn().mockResolvedValueOnce({ ok: true, status: 200 });
+    jest.spyOn(global, 'fetch').mockImplementation(fetchMock);
+
+    const service = new StorageService(
+      buildConfig({
+        STORAGE_DRIVER: 'supabase',
+        SUPABASE_URL: 'https://project.supabase.co',
+        SUPABASE_SERVICE_ROLE_KEY: 'service-role-key',
+        SUPABASE_STORAGE_BUCKET: 'hrms-documents',
+        STORAGE_AUTO_CREATE_BUCKET: true,
+        STORAGE_SIGNED_URL_TTL_SECONDS: 900,
+      }),
+    );
+
+    await expect(service.ensureBucketReady()).resolves.toBe('exists');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a rejected key without throwing so the API still boots', async () => {
+    jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: false,
+      status: 401,
+      text: async () => 'Invalid JWT',
+    } as Response);
+
+    const service = new StorageService(
+      buildConfig({
+        STORAGE_DRIVER: 'supabase',
+        SUPABASE_URL: 'https://project.supabase.co',
+        SUPABASE_SERVICE_ROLE_KEY: 'bad-key',
+        SUPABASE_STORAGE_BUCKET: 'hrms-documents',
+        STORAGE_AUTO_CREATE_BUCKET: true,
+        STORAGE_SIGNED_URL_TTL_SECONDS: 900,
+      }),
+    );
+
+    await expect(service.ensureBucketReady()).resolves.toBe('unavailable');
+  });
+
+  it('skips the bucket check on the local development driver', async () => {
+    const fetchMock = jest.spyOn(global, 'fetch').mockImplementation(jest.fn());
+
+    const service = new StorageService(
+      buildConfig({
+        STORAGE_DRIVER: 'local',
+        PUBLIC_API_URL: 'http://localhost:3001',
+        PORT: 3001,
+        JWT_SECRET: 'test-secret-that-is-at-least-32-characters',
+        STORAGE_SIGNED_URL_TTL_SECONDS: 900,
+      }),
+    );
+
+    await expect(service.ensureBucketReady()).resolves.toBe('skipped');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

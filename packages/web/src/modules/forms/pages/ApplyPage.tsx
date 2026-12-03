@@ -94,7 +94,10 @@ export const ApplyPage = () => {
         },
       }));
     } catch (caught) {
-      setFormError(caught instanceof Error ? caught.message : 'Could not upload the file');
+      const reason = caught instanceof Error ? caught.message : 'Could not upload the file';
+      setFormError(
+        `${reason.replace(/\.$/, '')}. Please try again in a moment — if it keeps happening, contact the person who sent you this link.`,
+      );
     } finally {
       setUploadingField(null);
     }
