@@ -34,7 +34,12 @@ import {
   SET_ONBOARDING_DOCUMENT_MUTATION,
   SET_ONBOARDING_SALARIES_MUTATION,
 } from '../graphql/onboarding.operations';
-import { basisLabels, errorMessage, offerExpired, type PreHireOnboarding } from '../onboarding.shared';
+import {
+  basisLabels,
+  errorMessage,
+  offerExpired,
+  type PreHireOnboarding,
+} from '../onboarding.shared';
 
 type RunStatus = 'queued' | 'delivered' | 'succeeded' | 'failed';
 
@@ -49,6 +54,8 @@ type Run = {
 
 type HrCase = PreHireOnboarding & {
   readonly offerId: string;
+  readonly offerStatus: 'draft' | 'sent' | 'accepted' | 'declined' | 'withdrawn';
+  readonly offerDraftUrl: string | null;
   readonly personalEmail: string;
   readonly employeeId: string | null;
   readonly employeeNumber: string | null;
@@ -70,8 +77,13 @@ type HrCase = PreHireOnboarding & {
 };
 
 const POLL_MS = 4000;
+const GMAIL_DRAFTS_URL = 'https://mail.google.com/mail/u/0/#drafts';
 
-const caseChip: Record<HrCase['status'], { readonly label: string; readonly color: MainColorName }> = {
+const caseChip: Record<
+  HrCase['status'],
+  { readonly label: string; readonly color: MainColorName }
+> = {
+  offerDraft: { label: 'Offer draft', color: 'gray' },
   invited: { label: 'Offer out', color: 'blue' },
   accepted: { label: 'In progress', color: 'orange' },
   declined: { label: 'Declined', color: 'red' },
@@ -111,7 +123,10 @@ type StageState = 'done' | 'current' | 'upcoming' | 'stopped';
 
 type Stage = { readonly label: string; readonly state: StageState; readonly note: string | null };
 
-type DocumentState = { readonly text: string; readonly tone: 'done' | 'busy' | 'waiting' | 'problem' };
+type DocumentState = {
+  readonly text: string;
+  readonly tone: 'done' | 'busy' | 'waiting' | 'problem';
+};
 
 type NextStep = {
   readonly tone: 'action' | 'waiting' | 'busy' | 'done' | 'problem';
@@ -147,7 +162,10 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
   const [deactivate] = useMutation(DEACTIVATE_PRE_HIRE_MUTATION);
   const [emailInvite, { loading: emailingInvite }] = useMutation(EMAIL_PRE_HIRE_INVITE_MUTATION);
   const [setSalaries, { loading: savingSalaries }] = useMutation(SET_ONBOARDING_SALARIES_MUTATION);
-  const [salaryDraft, setSalaryDraft] = useState<{ readonly usd: string; readonly pkr: string } | null>(null);
+  const [salaryDraft, setSalaryDraft] = useState<{
+    readonly usd: string;
+    readonly pkr: string;
+  } | null>(null);
   const [folderDraft, setFolderDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -158,7 +176,11 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
   // after the offer went out, a workflow step, or the candidate mid-way.
   const live =
     !loading &&
-    (onboarding === null || running !== null || onboarding.status === 'invited' || onboarding.status === 'accepted');
+    (onboarding === null ||
+      running !== null ||
+      onboarding.status === 'offerDraft' ||
+      onboarding.status === 'invited' ||
+      onboarding.status === 'accepted');
 
   useEffect(() => {
     if (live) {
@@ -176,7 +198,11 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
   }, [notice]);
 
   // `work` returns false when the person backed out of a confirm dialog.
-  const act = async (work: () => Promise<unknown>, success: string, fallback: string): Promise<void> => {
+  const act = async (
+    work: () => Promise<unknown>,
+    success: string,
+    fallback: string,
+  ): Promise<void> => {
     setError(null);
     try {
       const outcome = await work();
@@ -192,7 +218,7 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
     return (
       <div className="onb">
         <p className="onb-muted" role="status">
-          Opening {`the candidate’s`} onboarding portal…
+          Preparing the offer draft…
         </p>
       </div>
     );
@@ -206,8 +232,17 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
     onboarding.runs.find((run) => run.step === step) ?? null;
   const offerRun = lastRun('offer');
   const contractRun = lastRun('contract');
+  const onboardingChip =
+    onboarding.offerStatus === 'draft'
+      ? { label: 'Offer draft', color: 'gray' as const }
+      : caseChip[onboarding.status];
   const icon = (Icon: TablerIcon, className?: string) => (
-    <Icon aria-hidden="true" className={className} size={theme.icon.size.sm} stroke={theme.icon.stroke.sm} />
+    <Icon
+      aria-hidden="true"
+      className={className}
+      size={theme.icon.size.sm}
+      stroke={theme.icon.stroke.sm}
+    />
   );
 
   // ---- Actions ----
@@ -247,7 +282,9 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
   const onExtend = () =>
     void act(
       () => extendOffer({ variables: { offerId } }),
-      onboarding.firstSignedInAt ? 'Offer extended.' : 'Offer extended with a new invite link. The old one no longer works.',
+      onboarding.firstSignedInAt
+        ? 'Offer extended.'
+        : 'Offer extended with a new invite link. The old one no longer works.',
       'Could not extend the offer.',
     );
 
@@ -290,7 +327,11 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
         if (!salaryDraft) return false;
         await setSalaries({
           variables: {
-            input: { offerId, monthlySalaryUsd: Number(salaryDraft.usd), monthlySalaryPkr: Number(salaryDraft.pkr) },
+            input: {
+              offerId,
+              monthlySalaryUsd: Number(salaryDraft.usd),
+              monthlySalaryPkr: Number(salaryDraft.pkr),
+            },
           },
         });
         setSalaryDraft(null);
@@ -328,15 +369,38 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
   const accepted = onboarding.status === 'accepted' || onboarding.status === 'active';
   const stages: readonly Stage[] = (() => {
     const raw: { label: string; done: boolean; note: string | null }[] = [
-      { label: 'Offer sent', done: true, note: onboarding.status === 'invited' ? `Valid to ${shortDate(onboarding.offerValidUntil)}` : null },
+      {
+        label: onboarding.offerStatus === 'draft' ? 'Offer draft' : 'Offer sent',
+        done: onboarding.offerStatus !== 'draft',
+        note:
+          onboarding.offerStatus === 'draft'
+            ? offerRun?.status === 'succeeded'
+              ? 'Ready to review in Gmail'
+              : null
+            : onboarding.status === 'invited'
+              ? `Valid to ${shortDate(onboarding.offerValidUntil)}`
+              : null,
+      },
       {
         label: onboarding.status === 'declined' ? 'Declined' : 'Accepted',
         done: accepted,
         note: onboarding.respondedAt ? shortDate(onboarding.respondedAt) : null,
       },
-      { label: 'Details', done: onboarding.formSubmittedAt !== null, note: onboarding.formSubmittedAt ? shortDate(onboarding.formSubmittedAt) : null },
-      { label: 'Contract signed', done: onboarding.contractSignedAt !== null, note: onboarding.contractSignedAt ? shortDate(onboarding.contractSignedAt) : null },
-      { label: 'Employee', done: onboarding.status === 'active', note: onboarding.activatedAt ? shortDate(onboarding.activatedAt) : null },
+      {
+        label: 'Details',
+        done: onboarding.formSubmittedAt !== null,
+        note: onboarding.formSubmittedAt ? shortDate(onboarding.formSubmittedAt) : null,
+      },
+      {
+        label: 'Contract signed',
+        done: onboarding.contractSignedAt !== null,
+        note: onboarding.contractSignedAt ? shortDate(onboarding.contractSignedAt) : null,
+      },
+      {
+        label: 'Employee',
+        done: onboarding.status === 'active',
+        note: onboarding.activatedAt ? shortDate(onboarding.activatedAt) : null,
+      },
     ];
     const currentIndex = raw.findIndex((stage) => !stage.done);
     return raw.map((stage, index): Stage => ({
@@ -360,14 +424,16 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
         tone: 'problem',
         title: 'They accepted, but the hire could not be finished',
         body: (
-          <>
-            {onboarding.hireIssue} Fix that, then use “Record acceptance & hire” on the offer.
-          </>
+          <>{onboarding.hireIssue} Fix that, then use “Record acceptance & hire” on the offer.</>
         ),
       };
     }
     if (onboarding.status === 'declined') {
-      return { tone: 'problem', title: `${name} declined the offer`, body: 'Their portal login no longer works.' };
+      return {
+        tone: 'problem',
+        title: `${name} declined the offer`,
+        body: 'Their portal login no longer works.',
+      };
     }
     if (onboarding.status === 'deactivated') {
       return {
@@ -380,14 +446,62 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
       return {
         tone: 'done',
         title: `${name} is an employee`,
-        body: onboarding.activatedAt ? `Since ${shortDate(onboarding.activatedAt)}.` : 'Onboarding is complete.',
+        body: onboarding.activatedAt
+          ? `Since ${shortDate(onboarding.activatedAt)}.`
+          : 'Onboarding is complete.',
       };
     }
     if (running) {
       return {
         tone: 'busy',
-        title: running.step === 'offer' ? 'Drafting the offer letter…' : 'Making the contract, NDA and salary letter…',
+        title:
+          running.step === 'offer'
+            ? 'Drafting the offer letter…'
+            : 'Making the contract, NDA and salary letter…',
         body: 'The workflow is working on it. This usually takes under a minute; the documents appear below.',
+      };
+    }
+    if (onboarding.offerStatus === 'draft') {
+      if (offerRun?.status === 'failed') {
+        return {
+          tone: 'problem',
+          title: 'The offer email draft could not be prepared',
+          body: offerRun.message ?? 'Check Settings → Automations, then retry the offer draft.',
+        };
+      }
+      if (offerRun?.status === 'succeeded') {
+        return {
+          tone: 'action',
+          title: 'Review and send the offer email',
+          body: 'Open the Gmail draft, review it, and send it there. Then mark the offer as sent in the HRMS.',
+          actions: (
+            <a
+              className="button button-primary"
+              href={onboarding.offerDraftUrl ?? GMAIL_DRAFTS_URL}
+              rel="noreferrer"
+              target="_blank"
+            >
+              {icon(IconMail)}
+              Open Gmail draft
+            </a>
+          ),
+        };
+      }
+      return {
+        tone: onboarding.automationReady ? 'busy' : 'problem',
+        title: onboarding.automationReady
+          ? 'Preparing the offer email draft…'
+          : 'Offer automation is not ready',
+        body: onboarding.automationReady
+          ? 'The HRMS is asking the workflow to prepare a Gmail draft.'
+          : 'Connect the webhook and server secret in Settings → Automations to generate the draft.',
+      };
+    }
+    if (onboarding.status === 'offerDraft') {
+      return {
+        tone: 'busy',
+        title: 'The offer was sent; opening the candidate portal…',
+        body: 'The HRMS is preparing the candidate’s portal access.',
       };
     }
     if (onboarding.status === 'invited') {
@@ -397,13 +511,33 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
           title: 'The offer has expired',
           body: `It ran out on ${shortDateTime(onboarding.offerValidUntil)}. Extend it to give ${name} more time.`,
           actions: (
-            <button className="button button-primary" disabled={extending} type="button" onClick={onExtend}>
+            <button
+              className="button button-primary"
+              disabled={extending}
+              type="button"
+              onClick={onExtend}
+            >
               Extend offer
             </button>
           ),
         };
       }
-      if (!onboarding.firstSignedInAt && onboarding.inviteUrl) {
+      if (
+        onboarding.offerStatus === 'sent' &&
+        !onboarding.firstSignedInAt &&
+        !onboarding.inviteUrl
+      ) {
+        return {
+          tone: 'waiting',
+          title: 'The offer is sent; no separate portal invite was created',
+          body: 'This email already has an employee login. HR can record the candidate’s response from the offer controls.',
+        };
+      }
+      if (
+        onboarding.offerStatus === 'sent' &&
+        !onboarding.firstSignedInAt &&
+        onboarding.inviteUrl
+      ) {
         return {
           tone: 'action',
           title: `Send ${name} their portal invite`,
@@ -411,20 +545,34 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
           actions: (
             <>
               {onboarding.inviteEmailAvailable ? (
-                <button className="button button-primary" disabled={emailingInvite} type="button" onClick={onEmailInvite}>
+                <button
+                  className="button button-primary"
+                  disabled={emailingInvite}
+                  type="button"
+                  onClick={onEmailInvite}
+                >
                   {icon(IconMail)}
                   Email invite
                 </button>
               ) : null}
               <button
-                className={onboarding.inviteEmailAvailable ? 'button button-secondary' : 'button button-primary'}
+                className={
+                  onboarding.inviteEmailAvailable
+                    ? 'button button-secondary'
+                    : 'button button-primary'
+                }
                 type="button"
                 onClick={() => void copyInvite(onboarding.inviteUrl as string)}
               >
                 {icon(IconCopy)}
                 Copy invite link
               </button>
-              <button className="button button-secondary" disabled={extending} type="button" onClick={onExtend}>
+              <button
+                className="button button-secondary"
+                disabled={extending}
+                type="button"
+                onClick={onExtend}
+              >
                 Extend offer
               </button>
             </>
@@ -436,7 +584,12 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
         title: `Waiting for ${name} to accept the offer`,
         body: `They have opened their portal. The offer is valid until ${shortDateTime(onboarding.offerValidUntil)}.`,
         actions: (
-          <button className="button button-secondary" disabled={extending} type="button" onClick={onExtend}>
+          <button
+            className="button button-secondary"
+            disabled={extending}
+            type="button"
+            onClick={onExtend}
+          >
             Extend offer
           </button>
         ),
@@ -461,7 +614,10 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
             : contractRun?.status === 'failed'
               ? `The last try failed: ${contractRun.message ?? 'no reason given'}. Fix that, then try again.`
               : `${name}’s details are in. One click makes all three in their Drive folder and posts them in Slack for review.`,
-        actions: contractButton(contractRun?.status === 'failed' ? 'Try again' : 'Make documents', true),
+        actions: contractButton(
+          contractRun?.status === 'failed' ? 'Try again' : 'Make documents',
+          true,
+        ),
       };
     }
     if (!onboarding.contractSignedAt) {
@@ -476,7 +632,12 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
       title: `Make ${name} an employee`,
       body: `Everything is done: offer accepted, details in, contract signed ${shortDate(onboarding.contractSignedAt)}.`,
       actions: (
-        <button className="button button-primary" disabled={activating} type="button" onClick={onActivate}>
+        <button
+          className="button button-primary"
+          disabled={activating}
+          type="button"
+          onClick={onActivate}
+        >
           {icon(IconUserCheck)}
           Make employee
         </button>
@@ -491,7 +652,7 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
     offerRun && inFlight(offerRun)
       ? { text: 'Drafting…', tone: 'busy' }
       : offerRun?.status === 'succeeded'
-        ? { text: 'Drafted in Gmail, ready to review and send', tone: 'done' }
+        ? { text: 'Gmail draft ready to review and send', tone: 'done' }
         : offerRun?.status === 'failed'
           ? { text: offerRun.message ?? 'The draft failed', tone: 'problem' }
           : { text: 'Not drafted yet', tone: 'waiting' };
@@ -519,17 +680,29 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
   ) => (
     <li className="onb-doc">
       <span className={`onb-doc-dot is-${state.tone}`} aria-hidden="true">
-        {state.tone === 'done' ? icon(IconCheck) : state.tone === 'busy' ? icon(IconLoader2, 'onb-spin') : null}
+        {state.tone === 'done'
+          ? icon(IconCheck)
+          : state.tone === 'busy'
+            ? icon(IconLoader2, 'onb-spin')
+            : null}
       </span>
       <div className="onb-doc-text">
         <span className="onb-doc-name">{label}</span>
-        <span className={state.tone === 'problem' ? 'onb-doc-state is-problem' : 'onb-doc-state'}>{state.text}</span>
+        <span className={state.tone === 'problem' ? 'onb-doc-state is-problem' : 'onb-doc-state'}>
+          {state.text}
+        </span>
       </div>
       <div className="onb-doc-links">
         {links
           .filter((link): link is { label: string; url: string } => Boolean(link.url))
           .map((link) => (
-            <a className="button button-secondary" href={link.url} key={link.label} rel="noreferrer" target="_blank">
+            <a
+              className="button button-secondary"
+              href={link.url}
+              key={link.label}
+              rel="noreferrer"
+              target="_blank"
+            >
               {link.label}
               {icon(IconExternalLink)}
             </a>
@@ -545,11 +718,13 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
         <div className="onb-head-text">
           <div className="onb-head-title">
             <span>Onboarding</span>
-            <StatusChip color={caseChip[onboarding.status].color} label={caseChip[onboarding.status].label} />
+            <StatusChip color={onboardingChip.color} label={onboardingChip.label} />
           </div>
           <span className="onb-muted">
             {[
-              onboarding.employeeNumber && !/^EMP-/i.test(onboarding.employeeNumber) ? onboarding.employeeNumber : null,
+              onboarding.employeeNumber && !/^EMP-/i.test(onboarding.employeeNumber)
+                ? onboarding.employeeNumber
+                : null,
               `${basisLabels[onboarding.employmentBasis]} ${onboarding.jobTitle} at ${onboarding.employerName}`,
               `starts ${shortDate(onboarding.startDate)}`,
               onboarding.personalEmail,
@@ -558,7 +733,12 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
               .join(' · ')}
           </span>
         </div>
-        <button aria-label="Refresh onboarding" className="icon-button" type="button" onClick={() => void refetch()}>
+        <button
+          aria-label="Refresh onboarding"
+          className="icon-button"
+          type="button"
+          onClick={() => void refetch()}
+        >
           <IconRefresh aria-hidden="true" size={theme.icon.size.md} stroke={theme.icon.stroke.md} />
         </button>
       </header>
@@ -567,12 +747,22 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
         {stages.map((stage) => (
           <li className={`onb-stage is-${stage.state}`} key={stage.label}>
             <span aria-hidden="true" className="onb-stage-marker">
-              {stage.state === 'done' ? icon(IconCheck) : stage.state === 'stopped' ? icon(IconX) : null}
+              {stage.state === 'done'
+                ? icon(IconCheck)
+                : stage.state === 'stopped'
+                  ? icon(IconX)
+                  : null}
             </span>
             <span className="onb-stage-label">
               {stage.label}
               <span className="sr-only">
-                {stage.state === 'done' ? ', done' : stage.state === 'current' ? ', in progress' : stage.state === 'stopped' ? ', stopped' : ''}
+                {stage.state === 'done'
+                  ? ', done'
+                  : stage.state === 'current'
+                    ? ', in progress'
+                    : stage.state === 'stopped'
+                      ? ', stopped'
+                      : ''}
               </span>
             </span>
             {stage.note ? <span className="onb-stage-note">{stage.note}</span> : null}
@@ -591,7 +781,11 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
 
       <section aria-label="Next step" className={`onb-next is-${next.tone}`}>
         <span className="onb-next-icon" aria-hidden="true">
-          <NextIcon className={next.tone === 'busy' ? 'onb-spin' : undefined} size={theme.icon.size.md} stroke={theme.icon.stroke.md} />
+          <NextIcon
+            className={next.tone === 'busy' ? 'onb-spin' : undefined}
+            size={theme.icon.size.md}
+            stroke={theme.icon.stroke.md}
+          />
         </span>
         <div className="onb-next-text">
           <span className="onb-next-title">{next.title}</span>
@@ -607,7 +801,12 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
               Documents
             </span>
             {onboarding.documentsFolderUrl ? (
-              <a className="onb-link" href={onboarding.documentsFolderUrl} rel="noreferrer" target="_blank">
+              <a
+                className="onb-link"
+                href={onboarding.documentsFolderUrl}
+                rel="noreferrer"
+                target="_blank"
+              >
                 {icon(IconFolder)}
                 Drive folder
               </a>
@@ -617,15 +816,24 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
             {documentRow(
               'Offer letter',
               offerLetter,
-              [],
-              onboarding.status === 'invited' && onboarding.automationReady ? (
+              offerRun?.status === 'succeeded'
+                ? [
+                    {
+                      label: onboarding.offerDraftUrl ? 'Open Gmail draft' : 'Open Gmail drafts',
+                      url: onboarding.offerDraftUrl ?? GMAIL_DRAFTS_URL,
+                    },
+                  ]
+                : [],
+              onboarding.offerStatus === 'draft' &&
+                onboarding.automationReady &&
+                (offerRun === null || offerRun.status === 'failed') ? (
                 <button
                   className="button button-secondary"
                   disabled={starting || running !== null}
                   type="button"
                   onClick={() => run('offer', 'Offer letter')}
                 >
-                  {offerRun ? 'Draft again' : 'Draft'}
+                  {offerRun ? 'Retry draft' : 'Draft offer'}
                 </button>
               ) : null,
             )}
@@ -633,7 +841,9 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
               { label: 'Contract', url: onboarding.contractUrl },
               { label: 'NDA', url: onboarding.ndaUrl },
             ])}
-            {documentRow('Salary account letter', salaryLetter, [{ label: 'Open', url: onboarding.salaryLetterUrl }])}
+            {documentRow('Salary account letter', salaryLetter, [
+              { label: 'Open', url: onboarding.salaryLetterUrl },
+            ])}
           </ul>
           <div className="onb-card-foot">
             {folderDraft === null ? (
@@ -642,7 +852,9 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
                 type="button"
                 onClick={() => setFolderDraft(onboarding.documentsFolderUrl ?? '')}
               >
-                {onboarding.documentsFolderUrl ? 'Change folder link' : 'Add the Drive folder link by hand'}
+                {onboarding.documentsFolderUrl
+                  ? 'Change folder link'
+                  : 'Add the Drive folder link by hand'}
               </button>
             ) : (
               <div className="onb-inline-edit">
@@ -657,15 +869,26 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
                   value={folderDraft}
                   onChange={(event) => setFolderDraft(event.target.value)}
                 />
-                <button className="button button-primary" disabled={savingDocument} type="button" onClick={saveFolder}>
+                <button
+                  className="button button-primary"
+                  disabled={savingDocument}
+                  type="button"
+                  onClick={saveFolder}
+                >
                   Save
                 </button>
-                <button className="button button-secondary" type="button" onClick={() => setFolderDraft(null)}>
+                <button
+                  className="button button-secondary"
+                  type="button"
+                  onClick={() => setFolderDraft(null)}
+                >
                   Cancel
                 </button>
               </div>
             )}
-            {onboarding.contractUrl && onboarding.status === 'accepted' && !onboarding.contractSignedAt
+            {onboarding.contractUrl &&
+            onboarding.status === 'accepted' &&
+            !onboarding.contractSignedAt
               ? contractButton('Make again', false)
               : null}
           </div>
@@ -692,12 +915,22 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
                 type="button"
                 onClick={() =>
                   setSalaryDraft({
-                    usd: onboarding.monthlySalaryUsd === null ? '' : String(onboarding.monthlySalaryUsd),
-                    pkr: onboarding.monthlySalaryPkr === null ? '' : String(onboarding.monthlySalaryPkr),
+                    usd:
+                      onboarding.monthlySalaryUsd === null
+                        ? ''
+                        : String(onboarding.monthlySalaryUsd),
+                    pkr:
+                      onboarding.monthlySalaryPkr === null
+                        ? ''
+                        : String(onboarding.monthlySalaryPkr),
                   })
                 }
               >
-                <IconPencil aria-hidden="true" size={theme.icon.size.md} stroke={theme.icon.stroke.md} />
+                <IconPencil
+                  aria-hidden="true"
+                  size={theme.icon.size.md}
+                  stroke={theme.icon.stroke.md}
+                />
               </button>
             ) : null}
           </div>
@@ -729,13 +962,19 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
               </label>
               <button
                 className="button button-primary"
-                disabled={savingSalaries || !(Number(salaryDraft.usd) > 0) || !(Number(salaryDraft.pkr) > 0)}
+                disabled={
+                  savingSalaries || !(Number(salaryDraft.usd) > 0) || !(Number(salaryDraft.pkr) > 0)
+                }
                 type="button"
                 onClick={saveSalaries}
               >
                 Save
               </button>
-              <button className="button button-secondary" type="button" onClick={() => setSalaryDraft(null)}>
+              <button
+                className="button button-secondary"
+                type="button"
+                onClick={() => setSalaryDraft(null)}
+              >
                 Cancel
               </button>
             </div>
@@ -744,7 +983,10 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
       ) : null}
 
       {onboarding.runs.length > 0 ? (
-        <details className="onb-activity" open={running !== null || onboarding.runs[0]?.status === 'failed'}>
+        <details
+          className="onb-activity"
+          open={running !== null || onboarding.runs[0]?.status === 'failed'}
+        >
           <summary>
             {icon(IconChevronRight, 'onb-activity-chevron')}
             Activity
@@ -762,11 +1004,18 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
                 </span>
                 <div className="onb-event-text">
                   <span className="onb-event-title">
-                    {STEP_TITLES[item.step]} <span className="onb-event-status">· {RUN_TEXT[item.status]}</span>
+                    {STEP_TITLES[item.step]}{' '}
+                    <span className="onb-event-status">· {RUN_TEXT[item.status]}</span>
                   </span>
                   <span className="onb-muted">{shortDateTime(item.createdAt)}</span>
                   {item.message ? (
-                    <span className={item.status === 'failed' ? 'onb-event-message is-problem' : 'onb-event-message'}>
+                    <span
+                      className={
+                        item.status === 'failed'
+                          ? 'onb-event-message is-problem'
+                          : 'onb-event-message'
+                      }
+                    >
                       {item.message}
                     </span>
                   ) : null}

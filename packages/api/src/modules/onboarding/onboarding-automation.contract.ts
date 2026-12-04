@@ -80,6 +80,7 @@ export type PayloadSource = {
     readonly respondedAt: Date | null;
     readonly status: string;
     readonly offerLetterUrl: string | null;
+    readonly offerDraftUrl: string | null;
     readonly contractUrl: string | null;
     readonly ndaUrl: string | null;
     readonly salaryLetterUrl: string | null;
@@ -203,6 +204,7 @@ export const buildPayload = (source: PayloadSource) => {
     },
     documents: {
       offerLetterUrl: onboarding.offerLetterUrl,
+      offerDraftUrl: onboarding.offerDraftUrl,
       contractUrl: onboarding.contractUrl,
       ndaUrl: onboarding.ndaUrl,
       salaryLetterUrl: onboarding.salaryLetterUrl,
@@ -280,7 +282,8 @@ const optionalUrl = z
 
 // Empty strings and nulls count as "not sent": Apps Script answers
 // docUrl: '' on a failure, and the workflow forwards whatever it got.
-const blankToUndefined = (value: unknown): unknown => (value === '' || value === null ? undefined : value);
+const blankToUndefined = (value: unknown): unknown =>
+  value === '' || value === null ? undefined : value;
 const looseUrl = z.preprocess(blankToUndefined, optionalUrl.optional());
 const looseText = z.preprocess(blankToUndefined, z.string().max(2000).optional());
 
@@ -298,6 +301,9 @@ const callbackSchema = z.object({
   // The step's main document (offer letter, contract, salary letter).
   documentUrl: looseUrl,
   docUrl: looseUrl,
+  // Gmail draft link returned by the offer branch. The generated document URL
+  // remains in documentUrl/docUrl; these are distinct artifacts.
+  gmailDraftUrl: looseUrl,
   // The contract step returns the NDA and the salary letter alongside the
   // contract (documentUrl). The salary letter is absent when the person
   // already banks with Bank Al Habib and no letter is needed.
@@ -313,6 +319,7 @@ export type OnboardingAutomationCallback = {
   readonly status: 'succeeded' | 'failed';
   readonly message: string | null;
   readonly documentUrl: string | null;
+  readonly gmailDraftUrl: string | null;
   readonly ndaUrl: string | null;
   readonly salaryLetterUrl: string | null;
   readonly documentsFolderUrl: string | null;
@@ -336,6 +343,7 @@ export const parseCallback = (body: unknown): ParsedCallback => {
       status: failed ? 'failed' : 'succeeded',
       message: parsed.data.message?.trim() || (failed ? parsed.data.error?.trim() : null) || null,
       documentUrl: parsed.data.documentUrl ?? parsed.data.docUrl ?? null,
+      gmailDraftUrl: parsed.data.gmailDraftUrl ?? null,
       ndaUrl: parsed.data.ndaUrl ?? null,
       salaryLetterUrl: parsed.data.salaryLetterUrl ?? null,
       documentsFolderUrl: parsed.data.documentsFolderUrl ?? parsed.data.folderUrl ?? null,

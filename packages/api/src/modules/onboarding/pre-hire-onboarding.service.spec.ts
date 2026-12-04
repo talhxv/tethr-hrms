@@ -1,10 +1,11 @@
-import { toId, type OrganizationId, type UserId } from '@hrms/shared';
+import { toId, type EmployeeId, type OrganizationId, type UserId } from '@hrms/shared';
 import type { DataSource, EntityManager } from 'typeorm';
 
 import { ValidationFailedError } from '../../common/errors';
 import type { AuditService } from '../../core/audit/audit.service';
 import type { AccountInviteTokenService } from '../../core/auth/account-invite-token.service';
 import type { AuthService } from '../../core/auth/auth.service';
+import type { User } from '../../core/auth/user.entity';
 import type { AuthorizationService } from '../../core/authz/authz.service';
 import type { DomainEventPublisher } from '../../core/events/domain-event-publisher.service';
 import type { NotificationService } from '../../core/notifications/notification.service';
@@ -70,13 +71,16 @@ const baseCase = (overrides: Partial<OnboardingCase> = {}): OnboardingCase =>
     ...overrides,
   }) as OnboardingCase;
 
-const build = (current: OnboardingCase | null) => {
+const build = (current: OnboardingCase | null, existingUser: Partial<User> | null = null) => {
   const published: unknown[] = [];
   const cases = {
     findOne: jest.fn().mockResolvedValue(current),
+    create: jest.fn((value: Partial<OnboardingCase>) => ({ ...baseCase(), ...value })),
     save: jest.fn((value: OnboardingCase) => Promise.resolve(value)),
   } as unknown as TenantScopedRepository<OnboardingCase>;
-  const manager = { save: jest.fn((value: unknown) => Promise.resolve(value)) } as unknown as EntityManager;
+  const manager = {
+    save: jest.fn((value: unknown) => Promise.resolve(value)),
+  } as unknown as EntityManager;
   const dataSource = {
     transaction: jest.fn((work: (target: EntityManager) => Promise<unknown>) => work(manager)),
   } as unknown as DataSource;
@@ -99,16 +103,38 @@ const build = (current: OnboardingCase | null) => {
   const disableUser = jest.fn().mockResolvedValue({});
   const auth = {
     disableUser,
-    getUserById: jest.fn().mockResolvedValue({ id: CANDIDATE, email: 'alex@example.com', status: 'active' }),
+    findUserByEmail: jest.fn().mockResolvedValue(existingUser),
+    createUser: jest
+      .fn()
+      .mockResolvedValue({ id: CANDIDATE, email: 'alex@example.com', status: 'invited' }),
+    getUserById: jest
+      .fn()
+      .mockResolvedValue({ id: CANDIDATE, email: 'alex@example.com', status: 'active' }),
   } as unknown as AuthService;
   const replaceSystemRole = jest.fn().mockResolvedValue(undefined);
-  const authorization = { replaceSystemRole } as unknown as AuthorizationService;
+  const assignSystemRole = jest.fn().mockResolvedValue(undefined);
+  const authorization = { replaceSystemRole, assignSystemRole } as unknown as AuthorizationService;
   const inviteTokens = {
-    verify: jest.fn().mockReturnValue({ userId: CANDIDATE, organizationId: EMPLOYER, nonce: 'nonce-1' }),
+    verify: jest
+      .fn()
+      .mockReturnValue({ userId: CANDIDATE, organizationId: EMPLOYER, nonce: 'nonce-1' }),
+    newNonce: jest.fn().mockReturnValue('new-nonce'),
+    newExpiry: jest.fn().mockReturnValue(new Date(Date.now() + 86_400_000)),
   } as unknown as AccountInviteTokenService;
   const offers = {
     getOfferRecord: jest.fn().mockResolvedValue({ posting: { sourceOrganizationId: EMPLOYER } }),
   } as unknown as OfferService;
+  const organizations = {
+    getById: jest
+      .fn()
+      .mockResolvedValue({ displayName: 'Acme Robotics', legalName: 'Acme Robotics' }),
+  } as unknown as OrganizationService;
+  const automation = {
+    isReadyFor: jest.fn().mockResolvedValue(true),
+    workflowBlocker: jest.fn().mockResolvedValue(null),
+    requestRun: jest.fn().mockResolvedValue({ id: 'run-1' }),
+    recordBlockedRun: jest.fn().mockResolvedValue({ id: 'run-blocked' }),
+  } as unknown as OnboardingAutomationService;
   const service = new PreHireOnboardingService(
     cases,
     dataSource,
@@ -120,18 +146,89 @@ const build = (current: OnboardingCase | null) => {
     authorization,
     inviteTokens,
     offers,
-    {} as OrganizationService,
+    organizations,
     {} as FormsService,
     {} as EmployeeService,
-    { getById: jest.fn().mockResolvedValue({ employeeNumber: 'TTR-045' }) } as unknown as EmployeeDirectoryService,
-    {} as PreHireInviteService,
-    {} as OnboardingAutomationService,
+    {
+      getById: jest.fn().mockResolvedValue({ employeeNumber: 'TTR-045' }),
+    } as unknown as EmployeeDirectoryService,
+    {
+      newNonce: jest.fn().mockReturnValue('new-nonce'),
+      newExpiry: jest.fn().mockReturnValue(new Date(Date.now() + 86_400_000)),
+    } as unknown as PreHireInviteService,
+    automation,
     { emailDelivers: false } as unknown as NotificationService,
   );
-  return { service, published, disableUser, replaceSystemRole };
+  return {
+    service,
+    published,
+    disableUser,
+    replaceSystemRole,
+    assignSystemRole,
+    cases,
+    offers,
+    auth,
+    automation,
+  };
 };
 
 describe('PreHireOnboardingService', () => {
+  it('prepares an offer draft without blocking when the candidate already has an employee login', async () => {
+    const existingEmployeeLogin = {
+      id: 'existing-employee-user',
+      email: 'alex@example.com',
+      employeeId: toId<EmployeeId>('employee-existing'),
+      status: 'active',
+    } as const;
+    const { service, cases, offers, auth, assignSystemRole, automation } = build(
+      null,
+      existingEmployeeLogin,
+    );
+    (offers.getOfferRecord as jest.Mock).mockResolvedValue({
+      candidate: { id: 'candidate-1', fullName: 'Alex Morgan', email: 'alex@example.com' },
+      posting: { title: 'Product Engineer', sourceOrganizationId: EMPLOYER },
+      offer: {
+        id: 'offer-1',
+        applicationId: 'application-1',
+        baseSalary: '1800000.00',
+        salaryCurrency: 'PKR',
+        equivalentMonthlySalary: '540.00',
+        startDate: '2026-12-01',
+        probationDays: 90,
+        noticePeriodDays: 30,
+        employmentBasis: 'fullTime',
+        partTimeStartDate: null,
+        partTimeEndDate: null,
+      },
+    });
+
+    const created = await service.openFromOffer('offer-1', HR);
+
+    expect(created).toMatchObject({ status: 'offerDraft', userId: null, offerId: 'offer-1' });
+    expect(cases.save).toHaveBeenCalledWith(expect.objectContaining({ userId: null }));
+    expect(auth.createUser).not.toHaveBeenCalled();
+    expect(assignSystemRole).not.toHaveBeenCalled();
+    expect(automation.requestRun).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'case-1' }),
+      'offer',
+      HR,
+    );
+  });
+
+  it('creates the candidate portal only after HR marks the offer as sent', async () => {
+    const current = baseCase({ status: 'offerDraft', userId: null });
+    const { service, cases, auth, assignSystemRole } = build(current);
+
+    const activated = await service.markOfferSent('offer-1');
+
+    expect(activated).toMatchObject({ status: 'invited', userId: CANDIDATE });
+    expect(auth.createUser).toHaveBeenCalledWith(
+      expect.objectContaining({ email: 'alex@example.com', status: 'invited' }),
+    );
+    expect(assignSystemRole).toHaveBeenCalledWith(CANDIDATE, 'preHire');
+    expect(cases.save).toHaveBeenCalledWith(expect.objectContaining({ status: 'invited' }));
+  });
+
   it('accepts with the typed name and asks the hiring side to settle the offer', async () => {
     const { service, published } = build(baseCase());
     const saved = await service.respond(true, '  alex   morgan ');
@@ -163,13 +260,23 @@ describe('PreHireOnboardingService', () => {
 
   it('does not let an offer be answered twice', async () => {
     const { service } = build(baseCase({ status: 'accepted' }));
-    await expect(service.respond(false, 'Alex Morgan')).rejects.toBeInstanceOf(ValidationFailedError);
+    await expect(service.respond(false, 'Alex Morgan')).rejects.toBeInstanceOf(
+      ValidationFailedError,
+    );
   });
 
   it('only signs the contract after the form, once the contract exists', async () => {
     const { service } = build(baseCase({ status: 'accepted', contractUrl: 'https://x.test/c' }));
-    await expect(service.signContract('Alex Morgan')).rejects.toThrow('Fill in the onboarding form first.');
-    const ready = build(baseCase({ status: 'accepted', formSubmittedAt: new Date(), contractUrl: 'https://x.test/c' }));
+    await expect(service.signContract('Alex Morgan')).rejects.toThrow(
+      'Fill in the onboarding form first.',
+    );
+    const ready = build(
+      baseCase({
+        status: 'accepted',
+        formSubmittedAt: new Date(),
+        contractUrl: 'https://x.test/c',
+      }),
+    );
     await expect(ready.service.signContract('Alex Morgan')).resolves.toMatchObject({
       contractSignedName: 'Alex Morgan',
     });
@@ -209,17 +316,27 @@ describe('PreHireOnboardingService', () => {
 
   it('only runs the contract once the form is in and the Employee ID is set', async () => {
     const noForm = build(baseCase({ status: 'accepted', employeeId: 'employee-1' as never }));
-    await expect(noForm.service.runStep('offer-1', 'contract')).rejects.toThrow('needs their onboarding form');
+    await expect(noForm.service.runStep('offer-1', 'contract')).rejects.toThrow(
+      'needs their onboarding form',
+    );
     const offerAgain = build(baseCase({ status: 'accepted' }));
-    await expect(offerAgain.service.runStep('offer-1', 'offer')).rejects.toThrow('already been answered');
+    await expect(offerAgain.service.runStep('offer-1', 'offer')).rejects.toThrow(
+      'already been answered',
+    );
   });
 
   it('honours only the latest, unexpired invite link', async () => {
     const stale = build(baseCase({ inviteNonce: 'nonce-2', firstSignedInAt: null }));
-    await expect(stale.service.describeInvite('token')).rejects.toBeInstanceOf(ValidationFailedError);
+    await expect(stale.service.describeInvite('token')).rejects.toBeInstanceOf(
+      ValidationFailedError,
+    );
 
-    const expired = build(baseCase({ firstSignedInAt: null, inviteExpiresAt: new Date(Date.now() - 1000) }));
-    await expect(expired.service.describeInvite('token')).rejects.toBeInstanceOf(ValidationFailedError);
+    const expired = build(
+      baseCase({ firstSignedInAt: null, inviteExpiresAt: new Date(Date.now() - 1000) }),
+    );
+    await expect(expired.service.describeInvite('token')).rejects.toBeInstanceOf(
+      ValidationFailedError,
+    );
 
     const fresh = build(baseCase({ firstSignedInAt: null }));
     await expect(fresh.service.describeInvite('token')).resolves.toEqual({

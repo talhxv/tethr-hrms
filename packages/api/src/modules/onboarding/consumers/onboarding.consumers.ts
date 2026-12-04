@@ -9,10 +9,10 @@ import { TenantContextService } from '../../../core/tenancy/tenant-context.servi
 import { OnboardingAutomationService } from '../onboarding-automation.service';
 import { PreHireOnboardingService } from '../pre-hire-onboarding.service';
 
-// The event hooks of pre-hire onboarding. Each re-establishes the tenant
-// from the event (the relay runs outside any request) and is idempotent on the
-// event id; the side effects that cannot join that transaction (webhooks,
-// offer settlement) carry their own guards.
+// The event hooks of pre-hire onboarding. Offer creation opens a draft case and
+// asks n8n for a Gmail draft; offer.sent provisions candidate access only after
+// HR confirms the email went out. Each handler re-establishes the tenant from
+// the event (the relay runs outside any request) and is idempotent on event id.
 @Injectable()
 export class OnboardingConsumers implements OnModuleInit {
   private readonly logger = new Logger(OnboardingConsumers.name);
@@ -27,19 +27,28 @@ export class OnboardingConsumers implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    this.eventBus.register('offer.sent', 'onboarding.open-case', (event) => this.openCase(event));
+    this.eventBus.register('offer.created', 'onboarding.open-case', (event) =>
+      this.openCase(event),
+    );
+    this.eventBus.register('offer.sent', 'onboarding.prepare-portal', (event) =>
+      this.offerWasSent(event),
+    );
     this.eventBus.register('onboarding.offerResponded', 'onboarding.settle-offer', (event) =>
       this.settleOffer(event),
     );
-    this.eventBus.register('offer.accepted', 'onboarding.link-hire', (event) => this.linkHire(event));
+    this.eventBus.register('offer.accepted', 'onboarding.link-hire', (event) =>
+      this.linkHire(event),
+    );
     this.eventBus.register('form.submitted', 'onboarding.record-form', (event) =>
       this.recordForm(event),
     );
     this.eventBus.register('onboarding.automationRequested', 'onboarding.deliver-run', (event) =>
       this.deliverRun(event),
     );
-    this.eventBus.register('onboarding.documentsReady', 'onboarding.notify-documents-ready', (event) =>
-      this.notifyDocumentsReady(event),
+    this.eventBus.register(
+      'onboarding.documentsReady',
+      'onboarding.notify-documents-ready',
+      (event) => this.notifyDocumentsReady(event),
     );
   }
 
@@ -57,15 +66,15 @@ export class OnboardingConsumers implements OnModuleInit {
     });
   }
 
-  // Offer sent (hiring workspace) → open the case and the pre-hire login in the
-  // employer's workspace, acting as the person who sent the offer.
+  // Offer created (hiring workspace) → open the offer-draft case and ask n8n to
+  // prepare the Gmail draft. No candidate portal login is provisioned yet.
   private async openCase(event: DomainEvent): Promise<void> {
-    if (event.name !== 'offer.sent') return;
-    const { offerId, sentByUserId } = event.payload;
+    if (event.name !== 'offer.created') return;
+    const { offerId, createdByUserId } = event.payload;
     await this.idempotency.runOnce('onboarding.open-case', event, () =>
-      this.tenantContext.run({ organizationId: event.tenantId, userId: sentByUserId }, async () => {
+      this.tenantContext.run({ organizationId: event.tenantId, userId: createdByUserId }, async () => {
         try {
-          await this.onboarding.openFromOffer(offerId, sentByUserId);
+          await this.onboarding.openFromOffer(offerId, createdByUserId);
         } catch (error) {
           // A login clash is a data problem for HR, not a retryable failure.
           if (error instanceof ConflictError) {
@@ -74,6 +83,20 @@ export class OnboardingConsumers implements OnModuleInit {
           }
           throw error;
         }
+      }),
+    );
+  }
+
+  // Only after HR confirms the Gmail draft was sent does the restricted
+  // candidate portal login get provisioned. The safety open covers older
+  // offers whose creation event predates this consumer.
+  private async offerWasSent(event: DomainEvent): Promise<void> {
+    if (event.name !== 'offer.sent') return;
+    const { offerId, sentByUserId } = event.payload;
+    await this.idempotency.runOnce('onboarding.prepare-portal', event, () =>
+      this.tenantContext.run({ organizationId: event.tenantId, userId: sentByUserId }, async () => {
+        await this.onboarding.openFromOffer(offerId, sentByUserId);
+        await this.onboarding.markOfferSent(offerId);
       }),
     );
   }

@@ -59,9 +59,31 @@ export type OrganizationKind = 'tethr' | 'client';
 // the frontend renders swatches from the matching @hrms/ui palette. Keep the
 // two lists in sync if the palette ever changes.
 export const WORKSPACE_BRAND_COLORS = [
-  'red', 'ruby', 'crimson', 'tomato', 'orange', 'amber', 'yellow', 'lime',
-  'grass', 'green', 'jade', 'mint', 'turquoise', 'cyan', 'sky', 'blue',
-  'iris', 'violet', 'purple', 'plum', 'pink', 'bronze', 'gold', 'brown', 'gray',
+  'red',
+  'ruby',
+  'crimson',
+  'tomato',
+  'orange',
+  'amber',
+  'yellow',
+  'lime',
+  'grass',
+  'green',
+  'jade',
+  'mint',
+  'turquoise',
+  'cyan',
+  'sky',
+  'blue',
+  'iris',
+  'violet',
+  'purple',
+  'plum',
+  'pink',
+  'bronze',
+  'gold',
+  'brown',
+  'gray',
 ] as const;
 export type WorkspaceBrandColor = (typeof WORKSPACE_BRAND_COLORS)[number];
 
@@ -194,12 +216,7 @@ export type InvoiceLineKind = 'salary' | 'fee' | 'expense' | 'catchup';
 // payable, and paid means the reimbursement was committed (directly or by being
 // scheduled into a payroll run).
 export type ExpenseClaimStatus =
-  | 'draft'
-  | 'submitted'
-  | 'approved'
-  | 'rejected'
-  | 'cancelled'
-  | 'paid';
+  'draft' | 'submitted' | 'approved' | 'rejected' | 'cancelled' | 'paid';
 
 export type ExpenseReimbursementMethod = 'direct' | 'payroll';
 
@@ -229,10 +246,11 @@ export type PaymentMode = 'bank' | 'cash' | 'cheque';
 
 export type EmployeeOffboardingTaskStatus = EmployeeOnboardingTaskStatus;
 
-// Pre-hire onboarding: one case per offer sent, living in the employer's
+// Pre-hire onboarding: one case per offer draft, living in the employer's
 // workspace. invited → (candidate) accepted | declined → active once HR
 // activates; deactivated when HR switches it off or the invite dies unused.
 export const ONBOARDING_CASE_STATUSES = [
+  'offerDraft',
   'invited',
   'accepted',
   'declined',
@@ -241,11 +259,9 @@ export const ONBOARDING_CASE_STATUSES = [
 ] as const;
 export type OnboardingCaseStatus = (typeof ONBOARDING_CASE_STATUSES)[number];
 
-// The document steps the external workflow (n8n) runs for a case — each one
-// generates the document from its template AND sends it, as the Notion-driven
-// workflow did. offer: offer letter + email with the portal invite (runs when
-// the offer is sent). contract: one run that makes the contract, the NDA and
-// the salary account opening letter for the bank.
+// The document steps the external workflow (n8n) runs for a case. offer creates
+// a Gmail draft for HR to review and send; contract makes the contract, NDA and
+// salary account letter. The portal invite is sent separately from the HRMS.
 export const ONBOARDING_AUTOMATION_STEPS = ['offer', 'contract'] as const;
 export type OnboardingAutomationStep = (typeof ONBOARDING_AUTOMATION_STEPS)[number];
 

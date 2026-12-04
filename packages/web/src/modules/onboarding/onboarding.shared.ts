@@ -2,7 +2,7 @@ import { formatMoney, type EmploymentBasis, type OnboardingAutomationStep } from
 
 export type PreHireOnboarding = {
   readonly id: string;
-  readonly status: 'invited' | 'accepted' | 'declined' | 'active' | 'deactivated';
+  readonly status: 'offerDraft' | 'invited' | 'accepted' | 'declined' | 'active' | 'deactivated';
   readonly candidateName: string;
   readonly employerName: string;
   readonly jobTitle: string;

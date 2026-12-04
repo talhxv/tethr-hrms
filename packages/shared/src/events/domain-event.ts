@@ -78,6 +78,7 @@ export const DOMAIN_EVENT_NAMES = [
   'benefits.enrollmentChanged',
   'hiringRequest.submitted',
   'hiringRequest.updated',
+  'offer.created',
   'offer.sent',
   'offer.accepted',
   'lead.captured',
@@ -231,8 +232,14 @@ export type DomainEventPayloads = {
     // second lookup in another aggregate.
     readonly positionTitle: string;
   };
-  // An offer went out to the candidate. The pre-hire onboarding opens a case
-  // (and the candidate's portal login) from it.
+  // An internal offer draft was created. Onboarding consumes this to create
+  // the case and ask n8n to prepare the Gmail draft; it is not sent yet.
+  'offer.created': {
+    readonly offerId: string;
+    readonly applicationId: ApplicationId;
+    readonly createdByUserId: UserId;
+  };
+  // HR confirmed that the Gmail draft was actually sent to the candidate.
   'offer.sent': {
     readonly offerId: string;
     readonly applicationId: ApplicationId;

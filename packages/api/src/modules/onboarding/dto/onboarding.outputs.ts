@@ -117,6 +117,9 @@ export class OnboardingCaseView extends PreHireOnboardingView {
   offerId!: string;
 
   @Field()
+  offerStatus!: string;
+
+  @Field()
   personalEmail!: string;
 
   @Field(() => ID, { nullable: true })
@@ -160,6 +163,10 @@ export class OnboardingCaseView extends PreHireOnboardingView {
 
   @Field(() => String, { nullable: true })
   documentsFolderUrl!: string | null;
+
+  // Gmail draft link is HR-only; never expose it on the candidate portal view.
+  @Field(() => String, { nullable: true })
+  offerDraftUrl!: string | null;
 
   // The current invite link, while the candidate has not set up their login.
   @Field(() => String, { nullable: true })
@@ -316,6 +323,7 @@ export const toCaseView = (view: HrOnboardingView): OnboardingCaseView => {
   return {
     ...toPreHireView(onboarding),
     offerId: onboarding.offerId,
+    offerStatus: view.offerStatus,
     personalEmail: onboarding.personalEmail,
     employeeId: onboarding.employeeId,
     employeeNumber: view.employeeNumber,
@@ -333,10 +341,13 @@ export const toCaseView = (view: HrOnboardingView): OnboardingCaseView => {
     deactivationReason: onboarding.deactivationReason,
     salaryLetterUrl: onboarding.salaryLetterUrl,
     documentsFolderUrl: onboarding.documentsFolderUrl,
+    offerDraftUrl: onboarding.offerDraftUrl,
     inviteUrl: view.invite?.url ?? null,
     automationReady: view.automationReady,
-    monthlySalaryUsd: onboarding.monthlySalaryUsd === null ? null : money(onboarding.monthlySalaryUsd),
-    monthlySalaryPkr: onboarding.monthlySalaryPkr === null ? null : money(onboarding.monthlySalaryPkr),
+    monthlySalaryUsd:
+      onboarding.monthlySalaryUsd === null ? null : money(onboarding.monthlySalaryUsd),
+    monthlySalaryPkr:
+      onboarding.monthlySalaryPkr === null ? null : money(onboarding.monthlySalaryPkr),
     inviteEmailAvailable: view.inviteEmailAvailable,
     runs: view.runs.map(toRunView),
   };
@@ -348,7 +359,9 @@ export const toSettingsView = (
   record: OnboardingAutomationSettingsRecord,
 ): OnboardingAutomationSettingsView => {
   const { clientKeys, employeeIdSeries, ...rest } = record;
-  const organizationIds = [...new Set([...Object.keys(clientKeys), ...Object.keys(employeeIdSeries)])];
+  const organizationIds = [
+    ...new Set([...Object.keys(clientKeys), ...Object.keys(employeeIdSeries)]),
+  ];
   return {
     ...rest,
     clientLinks: organizationIds.map((organizationId) => ({

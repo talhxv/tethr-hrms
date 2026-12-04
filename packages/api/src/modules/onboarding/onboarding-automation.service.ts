@@ -52,7 +52,9 @@ export type OnboardingAutomationSettingsRecord = {
   // Employer workspace id -> the workflow's client id.
   readonly clientKeys: Readonly<Record<string, string>>;
   // Employer workspace id -> how its employee IDs are made.
-  readonly employeeIdSeries: Readonly<Record<string, { readonly code: string; readonly next: number }>>;
+  readonly employeeIdSeries: Readonly<
+    Record<string, { readonly code: string; readonly next: number }>
+  >;
   readonly enabled: boolean;
   readonly secretConfigured: boolean;
   readonly callbackPath: string;
@@ -134,9 +136,12 @@ export class OnboardingAutomationService {
       } as FindOptionsWhere<OnboardingAutomationRun>,
     });
     if (inFlight) {
-      throw new ConflictError('This step is still running. Wait for it to finish before running it again.', {
-        runId: inFlight.id,
-      });
+      throw new ConflictError(
+        'This step is still running. Wait for it to finish before running it again.',
+        {
+          runId: inFlight.id,
+        },
+      );
     }
 
     const organizationId = this.tenantContext.getOrganizationId();
@@ -189,7 +194,11 @@ export class OnboardingAutomationService {
     const secret = this.config.get('ONBOARDING_AUTOMATION_SECRET');
     const settings = await this.settingsRowIn(onboarding.hiringOrganizationId);
     if (!secret || !settings?.enabled || !settings.webhookUrl) {
-      await this.failRun(run, null, 'Onboarding automation was switched off before the step was sent.');
+      await this.failRun(
+        run,
+        null,
+        'Onboarding automation was switched off before the step was sent.',
+      );
       return;
     }
 
@@ -199,10 +208,17 @@ export class OnboardingAutomationService {
     // The offer email carries the portal invite while the candidate has not
     // set up their login yet.
     const invite =
-      run.step === 'offer' && onboarding.status === 'invited' && !onboarding.firstSignedInAt
+      run.step === 'offer' &&
+      onboarding.status === 'invited' &&
+      onboarding.userId !== null &&
+      !onboarding.firstSignedInAt
         ? this.invites.linkFor(onboarding)
         : null;
-    if (run.step === 'offer' && onboarding.status === 'invited' && onboarding.inviteExpiresAt.getTime() <= Date.now()) {
+    if (
+      run.step === 'offer' &&
+      onboarding.status === 'invited' &&
+      onboarding.inviteExpiresAt.getTime() <= Date.now()
+    ) {
       await this.failRun(run, null, 'The offer has expired. Extend it first, then send it again.');
       return;
     }
@@ -333,7 +349,9 @@ export class OnboardingAutomationService {
     readonly webhookUrl: string | null;
     readonly enabled: boolean;
     readonly clientKeys?: Readonly<Record<string, string>> | null;
-    readonly employeeIdSeries?: Readonly<Record<string, { readonly code: string; readonly next: number }>> | null;
+    readonly employeeIdSeries?: Readonly<
+      Record<string, { readonly code: string; readonly next: number }>
+    > | null;
     readonly userId: UserId;
   }): Promise<OnboardingAutomationSettingsRecord> {
     const webhookUrl = input.webhookUrl?.trim() || null;
@@ -382,7 +400,10 @@ export class OnboardingAutomationService {
   // is sent. The workflow has no fallback for an unknown client or employment
   // type and never checks part-time dates, so without these it would stop
   // silently or print blanks. Null when the step can go.
-  async workflowBlocker(onboarding: OnboardingCase, step: OnboardingAutomationStep): Promise<string | null> {
+  async workflowBlocker(
+    onboarding: OnboardingCase,
+    step: OnboardingAutomationStep,
+  ): Promise<string | null> {
     const settings = await this.settingsIn(onboarding.hiringOrganizationId);
     return stepBlocker(onboarding, step, settings.clientKeys);
   }
@@ -440,13 +461,17 @@ export class OnboardingAutomationService {
     }
   }
 
-  private async settingsIn(organizationId: OrganizationId): Promise<OnboardingAutomationSettingsRecord> {
+  private async settingsIn(
+    organizationId: OrganizationId,
+  ): Promise<OnboardingAutomationSettingsRecord> {
     return this.toSettingsRecord(await this.settingsRowIn(organizationId));
   }
 
   // A read of the hiring workspace's settings from a consumer running in the
   // employer's workspace: configuration only, no personal data.
-  private settingsRowIn(organizationId: OrganizationId): Promise<OnboardingAutomationSettings | null> {
+  private settingsRowIn(
+    organizationId: OrganizationId,
+  ): Promise<OnboardingAutomationSettings | null> {
     return this.tenantContext.run({ organizationId, userId: null }, () => this.findSettingsRow());
   }
 
@@ -454,7 +479,9 @@ export class OnboardingAutomationService {
     return this.settings.findOne({ where: {} });
   }
 
-  private toSettingsRecord(row: OnboardingAutomationSettings | null): OnboardingAutomationSettingsRecord {
+  private toSettingsRecord(
+    row: OnboardingAutomationSettings | null,
+  ): OnboardingAutomationSettingsRecord {
     const secretConfigured = Boolean(this.config.get('ONBOARDING_AUTOMATION_SECRET'));
     const webhookUrl = row?.webhookUrl ?? null;
     const enabled = row?.enabled ?? false;
@@ -479,7 +506,9 @@ export class OnboardingAutomationService {
     const httpsRequired = this.config.get('NODE_ENV') === 'production';
     if (url.protocol !== 'https:' && (httpsRequired || url.protocol !== 'http:')) {
       throw new ValidationFailedError(
-        httpsRequired ? 'The webhook URL must start with https://.' : 'The webhook URL must be http(s).',
+        httpsRequired
+          ? 'The webhook URL must start with https://.'
+          : 'The webhook URL must be http(s).',
       );
     }
   }
@@ -505,12 +534,15 @@ export const applyDocuments = (
   step: OnboardingAutomationStep,
   callback: Pick<
     OnboardingAutomationCallback,
-    'documentUrl' | 'ndaUrl' | 'salaryLetterUrl' | 'documentsFolderUrl'
+    'documentUrl' | 'gmailDraftUrl' | 'ndaUrl' | 'salaryLetterUrl' | 'documentsFolderUrl'
   >,
 ): void => {
   if (callback.documentUrl) {
     if (step === 'offer') onboarding.offerLetterUrl = callback.documentUrl;
     if (step === 'contract') onboarding.contractUrl = callback.documentUrl;
+  }
+  if (step === 'offer' && callback.gmailDraftUrl) {
+    onboarding.offerDraftUrl = callback.gmailDraftUrl;
   }
   if (callback.ndaUrl) onboarding.ndaUrl = callback.ndaUrl;
   if (callback.salaryLetterUrl) onboarding.salaryLetterUrl = callback.salaryLetterUrl;
@@ -528,7 +560,9 @@ const normalizeSeries = (
     const code = normalizeSeriesCode(series.code);
     if (code === '') continue;
     if (!EMPLOYEE_ID_CODE_PATTERN.test(code)) {
-      throw new ValidationFailedError('Use 2 to 6 letters or digits for an employee ID code, such as PWR.');
+      throw new ValidationFailedError(
+        'Use 2 to 6 letters or digits for an employee ID code, such as PWR.',
+      );
     }
     if (!Number.isInteger(series.next) || series.next < 1 || series.next > 999_999) {
       throw new ValidationFailedError('The next employee number must be a whole number from 1 up.');
@@ -580,7 +614,10 @@ export const stepBlocker = (
     if (onboarding.employmentBasis === 'intern') {
       return `There is no contract template for an intern placed at ${onboarding.employerName}. Prepare this contract by hand and save it in their Google Drive folder.`;
     }
-    if (onboarding.employmentBasis === 'partTime' && (!onboarding.partTimeStartDate || !onboarding.partTimeEndDate)) {
+    if (
+      onboarding.employmentBasis === 'partTime' &&
+      (!onboarding.partTimeStartDate || !onboarding.partTimeEndDate)
+    ) {
       return 'Add the part-time start and end dates first. The part-time contract prints them.';
     }
   }

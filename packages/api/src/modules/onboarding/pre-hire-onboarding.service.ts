@@ -47,6 +47,7 @@ export type DocumentKind = 'offerLetter' | 'contract' | 'nda' | 'salaryLetter' |
 
 export type HrOnboardingView = {
   readonly onboarding: OnboardingCase;
+  readonly offerStatus: 'draft' | 'sent' | 'accepted' | 'declined' | 'withdrawn';
   readonly employeeNumber: string | null;
   readonly runs: readonly OnboardingAutomationRun[];
   readonly invite: InviteLink | null;
@@ -70,11 +71,11 @@ const normalizeName = (value: string): string => value.trim().replace(/\s+/g, ' 
 // through the invite link.
 const placeholderPassword = (): string => randomBytes(24).toString('base64url');
 
-// Pre-hire onboarding: an offer goes out → the candidate gets a restricted
-// portal login → accepts (the hire is settled on the offer's issuer's behalf)
-// → fills the onboarding form → signs the contract → HR activates them into a
-// full employee login. The case lives in the employer's workspace; HR reaches
-// it from the Tethr workspace through the platform scope.
+// Pre-hire onboarding: an offer draft is prepared → HR reviews and sends it →
+// the candidate gets a restricted portal login → accepts (the hire is settled
+// on the offer's issuer's behalf) → fills the onboarding form → signs the
+// contract → HR activates them into a full employee login. The case lives in
+// the employer's workspace; HR reaches it from Tethr through platform scope.
 @Injectable()
 export class PreHireOnboardingService {
   private readonly logger = new Logger(PreHireOnboardingService.name);
@@ -100,7 +101,7 @@ export class PreHireOnboardingService {
     private readonly notifications: NotificationService,
   ) {}
 
-  // ======== Opening a case (offer.sent consumer; hiring workspace, as sender) ========
+  // ======== Opening a case (offer.created consumer; hiring workspace, as creator) ========
 
   async openFromOffer(offerId: string, sentByUserId: UserId): Promise<OnboardingCase | null> {
     const record = await this.offers.getOfferRecord(offerId);
@@ -125,15 +126,15 @@ export class PreHireOnboardingService {
         const existing = await this.findByOffer(offerId);
         if (existing) return existing;
 
-        const user = await this.ensurePreHireLogin(candidate.email, employerName);
-        await this.authorization.assignSystemRole(toId<UserId>(user.id), 'preHire');
         const created = await this.cases.save(
           this.cases.create({
             offerId,
             applicationId: offer.applicationId,
             hiringOrganizationId,
             issuedByUserId: sentByUserId,
-            userId: toId<UserId>(user.id),
+            // Provision the restricted portal only after HR confirms the Gmail
+            // draft was sent. A draft can be edited, abandoned or withdrawn.
+            userId: null,
             employeeId: null,
             candidateName: candidate.fullName.trim(),
             personalEmail: candidate.email.toLowerCase(),
@@ -144,11 +145,15 @@ export class PreHireOnboardingService {
             startDate: offer.startDate,
             probationDays: offer.probationDays,
             noticePeriodDays: offer.noticePeriodDays,
-            ...monthlySalaries(offer.baseSalary, offer.salaryCurrency, offer.equivalentMonthlySalary),
+            ...monthlySalaries(
+              offer.baseSalary,
+              offer.salaryCurrency,
+              offer.equivalentMonthlySalary,
+            ),
             employmentBasis: offer.employmentBasis,
             partTimeStartDate: offer.partTimeStartDate,
             partTimeEndDate: offer.partTimeEndDate,
-            status: 'invited',
+            status: 'offerDraft',
             inviteNonce: this.invites.newNonce(),
             inviteExpiresAt: this.invites.newExpiry(),
           }),
@@ -157,7 +162,7 @@ export class PreHireOnboardingService {
           action: 'open',
           resourceType: 'onboarding_case',
           resourceId: created.id,
-          after: { offerId, userId: user.id },
+          after: { offerId, status: 'offerDraft' },
         });
         // With the workflow connected it makes the offer letter and saves the
         // email as a Gmail draft for HR to review and send. If something the
@@ -176,10 +181,41 @@ export class PreHireOnboardingService {
     );
   }
 
+  // Called by the offer.sent outbox consumer only after HR confirms the Gmail
+  // draft was sent. This is the first point at which a candidate portal login
+  // is needed. An email already tied to an employee is not given a second or
+  // more-privileged login; HR can still record their response manually.
+  async markOfferSent(offerId: string): Promise<OnboardingCase> {
+    this.requireUserId();
+    return this.inEmployer(offerId, 'prepare candidate access after offer sent', async (onboarding) => {
+      if (onboarding.status !== 'offerDraft') return onboarding;
+
+      const user = await this.ensurePreHireLogin(onboarding.personalEmail);
+      if (user) {
+        await this.authorization.assignSystemRole(toId<UserId>(user.id), 'preHire');
+      } else {
+        this.logger.warn(
+          `Offer ${offerId} was sent, but ${onboarding.personalEmail} already has an employee login; no separate portal invite was created.`,
+        );
+      }
+      onboarding.userId = user ? toId<UserId>(user.id) : null;
+      onboarding.status = 'invited';
+      const saved = await this.cases.save(onboarding);
+      await this.audit.record({
+        action: 'inviteReady',
+        resourceType: 'onboarding_case',
+        resourceId: saved.id,
+        after: { offerId, userId: saved.userId },
+      });
+      return saved;
+    });
+  }
+
   // ======== HR (Tethr workspace, candidate:manage) ========
 
   async viewForOffer(offerId: string): Promise<HrOnboardingView | null> {
     const employerId = await this.employerOfOffer(offerId);
+    const offerStatus = (await this.offers.getOfferRecord(offerId)).offer.status;
     // A read after the operator guard: scoped to the employer, not audited per
     // poll (writes below go through the audited platform switch).
     return this.tenantContext.run(
@@ -192,10 +228,13 @@ export class PreHireOnboardingService {
           : null;
         return {
           onboarding,
+          offerStatus,
           employeeNumber: employee?.employeeNumber ?? null,
           runs: await this.automation.listRuns(onboarding.id),
           invite:
-            onboarding.status === 'invited' && !onboarding.firstSignedInAt
+            onboarding.status === 'invited' &&
+            onboarding.userId !== null &&
+            !onboarding.firstSignedInAt
               ? this.invites.linkFor(onboarding)
               : null,
           automationReady: await this.automation.isReadyFor(onboarding.hiringOrganizationId),
@@ -213,7 +252,11 @@ export class PreHireOnboardingService {
     });
   }
 
-  async setDocument(offerId: string, kind: DocumentKind, url: string | null): Promise<OnboardingCase> {
+  async setDocument(
+    offerId: string,
+    kind: DocumentKind,
+    url: string | null,
+  ): Promise<OnboardingCase> {
     return this.inEmployer(offerId, 'attach an onboarding document', async (onboarding) => {
       const value = url?.trim() || null;
       if (kind === 'offerLetter') onboarding.offerLetterUrl = value;
@@ -234,7 +277,11 @@ export class PreHireOnboardingService {
 
   // The two monthly salaries the workflow needs ("Salary (USD)" / "Salary
   // (PKR)"). HR fills or corrects them here before running a step.
-  async setSalaries(offerId: string, monthlySalaryUsd: number, monthlySalaryPkr: number): Promise<OnboardingCase> {
+  async setSalaries(
+    offerId: string,
+    monthlySalaryUsd: number,
+    monthlySalaryPkr: number,
+  ): Promise<OnboardingCase> {
     return this.inEmployer(offerId, 'set the salaries of a hire', async (onboarding) => {
       if (!(monthlySalaryUsd > 0) || !(monthlySalaryPkr > 0)) {
         throw new ValidationFailedError('Both monthly salaries must be more than zero.');
@@ -257,7 +304,9 @@ export class PreHireOnboardingService {
   // Emails the candidate their portal invite from the HRMS. The offer letter
   // itself goes out from Gmail (the workflow only drafts it), so this is sent
   // once HR has sent that draft.
-  async emailPortalInvite(offerId: string): Promise<{ readonly sentTo: string; readonly expiresAt: Date }> {
+  async emailPortalInvite(
+    offerId: string,
+  ): Promise<{ readonly sentTo: string; readonly expiresAt: Date }> {
     if (!this.notifications.emailDelivers) {
       throw new ValidationFailedError(
         'Email is not set up on the server yet. Copy the invite link and send it to them yourself.',
@@ -272,7 +321,9 @@ export class PreHireOnboardingService {
       }
       const invite = this.invites.linkFor(onboarding);
       if (!invite) {
-        throw new ValidationFailedError('The offer has expired. Extend it first, then send the invite.');
+        throw new ValidationFailedError(
+          'The offer has expired. Extend it first, then send the invite.',
+        );
       }
       await this.notifications.send({
         channel: 'email',
@@ -283,9 +334,10 @@ export class PreHireOnboardingService {
           employerName: onboarding.employerName,
           jobTitle: onboarding.jobTitle,
           inviteUrl: invite.url,
-          validUntil: new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'Asia/Karachi' }).format(
-            invite.expiresAt,
-          ),
+          validUntil: new Intl.DateTimeFormat('en-GB', {
+            dateStyle: 'long',
+            timeZone: 'Asia/Karachi',
+          }).format(invite.expiresAt),
         },
       });
       await this.audit.record({
@@ -301,10 +353,14 @@ export class PreHireOnboardingService {
   // Extend an unanswered offer by another validity window (it also revives one
   // that ran out). While the candidate has not set up their login, the invite
   // link is replaced too (the old one stops working) and returned.
-  async extendOffer(offerId: string): Promise<{ readonly invite: InviteLink | null; readonly validUntil: Date }> {
+  async extendOffer(
+    offerId: string,
+  ): Promise<{ readonly invite: InviteLink | null; readonly validUntil: Date }> {
     return this.inEmployer(offerId, 'extend a pre-hire offer', async (onboarding) => {
       if (onboarding.status !== 'invited') {
-        throw new ValidationFailedError('Only an offer that is still waiting for an answer can be extended.');
+        throw new ValidationFailedError(
+          'Only an offer that is still waiting for an answer can be extended.',
+        );
       }
       if (!onboarding.firstSignedInAt) onboarding.inviteNonce = this.invites.newNonce();
       onboarding.inviteExpiresAt = this.invites.newExpiry();
@@ -332,14 +388,20 @@ export class PreHireOnboardingService {
       if (!onboarding.contractSignedAt) missing.push('the signed contract');
       if (!onboarding.userId) missing.push('a login');
       if (missing.length > 0) {
-        throw new ValidationFailedError(`Not ready to activate yet — still waiting for ${missing.join(', ')}.`);
+        throw new ValidationFailedError(
+          `Not ready to activate yet — still waiting for ${missing.join(', ')}.`,
+        );
       }
       const userId = toId<UserId>(onboarding.userId as string);
       await this.authorization.replaceSystemRole(userId, 'employee');
       onboarding.status = 'active';
       onboarding.activatedAt = new Date();
       const saved = await this.cases.save(onboarding);
-      await this.audit.record({ action: 'activate', resourceType: 'onboarding_case', resourceId: saved.id });
+      await this.audit.record({
+        action: 'activate',
+        resourceType: 'onboarding_case',
+        resourceId: saved.id,
+      });
       return saved;
     });
   }
@@ -348,7 +410,9 @@ export class PreHireOnboardingService {
   async deactivate(offerId: string, reason: string | null): Promise<OnboardingCase> {
     return this.inEmployer(offerId, 'deactivate a pre-hire', async (onboarding) => {
       if (onboarding.status === 'active') {
-        throw new ValidationFailedError('This person is already an active employee; manage their login in Members.');
+        throw new ValidationFailedError(
+          'This person is already an active employee; manage their login in Members.',
+        );
       }
       return this.close(onboarding, 'deactivated', reason?.trim() || 'Switched off by HR');
     });
@@ -372,10 +436,14 @@ export class PreHireOnboardingService {
       throw new ValidationFailedError('You have already answered this offer.');
     }
     if (onboarding.inviteExpiresAt.getTime() <= Date.now()) {
-      throw new ValidationFailedError('This offer has expired. Contact Tethr HR if you would still like to accept it.');
+      throw new ValidationFailedError(
+        'This offer has expired. Contact Tethr HR if you would still like to accept it.',
+      );
     }
     if (normalizeName(typedName) !== normalizeName(onboarding.candidateName)) {
-      throw new ValidationFailedError(`Type your full name exactly as shown: ${onboarding.candidateName}.`);
+      throw new ValidationFailedError(
+        `Type your full name exactly as shown: ${onboarding.candidateName}.`,
+      );
     }
     const saved = await this.dataSource.transaction(async (manager) => {
       onboarding.status = accept ? 'accepted' : 'declined';
@@ -442,12 +510,18 @@ export class PreHireOnboardingService {
     }
     if (onboarding.contractSignedAt) return onboarding;
     if (normalizeName(typedName) !== normalizeName(onboarding.candidateName)) {
-      throw new ValidationFailedError(`Type your full name exactly as shown: ${onboarding.candidateName}.`);
+      throw new ValidationFailedError(
+        `Type your full name exactly as shown: ${onboarding.candidateName}.`,
+      );
     }
     onboarding.contractSignedAt = new Date();
     onboarding.contractSignedName = typedName.trim();
     const saved = await this.cases.save(onboarding);
-    await this.audit.record({ action: 'signContract', resourceType: 'onboarding_case', resourceId: saved.id });
+    await this.audit.record({
+      action: 'signContract',
+      resourceType: 'onboarding_case',
+      resourceId: saved.id,
+    });
     return saved;
   }
 
@@ -463,19 +537,31 @@ export class PreHireOnboardingService {
     };
   }
 
-  async acceptInvite(token: string, password: string): Promise<{ readonly user: User; readonly token: string }> {
+  async acceptInvite(
+    token: string,
+    password: string,
+  ): Promise<{ readonly user: User; readonly token: string }> {
     const invite = this.inviteTokens.verify(token);
-    return this.tenantContext.run({ organizationId: invite.organizationId, userId: invite.userId }, async () => {
-      const { onboarding } = await this.resolveInvite(token);
-      if (onboarding.firstSignedInAt) {
-        throw new ValidationFailedError('Your login is already set up. Sign in with your email and password.');
-      }
-      const user = await this.auth.setInitialPassword(invite.userId, password);
-      onboarding.firstSignedInAt = new Date();
-      await this.cases.save(onboarding);
-      await this.audit.record({ action: 'acceptInvite', resourceType: 'onboarding_case', resourceId: onboarding.id });
-      return { user, token: this.auth.issueToken(user) };
-    });
+    return this.tenantContext.run(
+      { organizationId: invite.organizationId, userId: invite.userId },
+      async () => {
+        const { onboarding } = await this.resolveInvite(token);
+        if (onboarding.firstSignedInAt) {
+          throw new ValidationFailedError(
+            'Your login is already set up. Sign in with your email and password.',
+          );
+        }
+        const user = await this.auth.setInitialPassword(invite.userId, password);
+        onboarding.firstSignedInAt = new Date();
+        await this.cases.save(onboarding);
+        await this.audit.record({
+          action: 'acceptInvite',
+          resourceType: 'onboarding_case',
+          resourceId: onboarding.id,
+        });
+        return { user, token: this.auth.issueToken(user) };
+      },
+    );
   }
 
   // ======== Consumers (employer workspace unless noted) ========
@@ -566,13 +652,18 @@ export class PreHireOnboardingService {
   // ======== Internals ========
 
   // What each step needs before the workflow can do its job.
-  private async assertStepReady(onboarding: OnboardingCase, step: OnboardingAutomationStep): Promise<void> {
+  private async assertStepReady(
+    onboarding: OnboardingCase,
+    step: OnboardingAutomationStep,
+  ): Promise<void> {
     if (step === 'offer') {
       if (onboarding.status !== 'invited') {
         throw new ValidationFailedError('The offer has already been answered.');
       }
       if (onboarding.inviteExpiresAt.getTime() <= Date.now()) {
-        throw new ValidationFailedError('The offer has expired. Extend it first, then send it again.');
+        throw new ValidationFailedError(
+          'The offer has expired. Extend it first, then send it again.',
+        );
       }
       return;
     }
@@ -580,7 +671,9 @@ export class PreHireOnboardingService {
       throw new ValidationFailedError('This step runs after they accept the offer.');
     }
     if (!onboarding.formSubmittedAt) {
-      throw new ValidationFailedError('This step needs their onboarding form (CNIC, address, bank details).');
+      throw new ValidationFailedError(
+        'This step needs their onboarding form (CNIC, address, bank details).',
+      );
     }
     if (step === 'contract') {
       // The contract prints the Employee ID, so it is made now if it was not
@@ -609,7 +702,10 @@ export class PreHireOnboardingService {
     }
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const used = await this.directory.numbersWithPrefix(seriesPrefix(series.code));
-      const candidate = formatEmployeeNumber(series.code, nextSequence(used, series.code, series.next));
+      const candidate = formatEmployeeNumber(
+        series.code,
+        nextSequence(used, series.code, series.next),
+      );
       try {
         const saved = await this.employees.changeEmployeeNumber(employeeId, candidate, null);
         return saved.employeeNumber;
@@ -622,32 +718,35 @@ export class PreHireOnboardingService {
 
   private async resolveInvite(token: string): Promise<{ onboarding: OnboardingCase; user: User }> {
     const invite = this.inviteTokens.verify(token);
-    return this.tenantContext.run({ organizationId: invite.organizationId, userId: null }, async () => {
-      const onboarding = await this.cases.findOne({
-        where: { userId: invite.userId } as FindOptionsWhere<OnboardingCase>,
-        order: { createdAt: 'DESC' },
-      });
-      const expired = 'This invite link is invalid or has expired. Ask Tethr HR for a new one.';
-      if (!onboarding || onboarding.inviteNonce !== invite.nonce) throw new ValidationFailedError(expired);
-      if (onboarding.status === 'declined' || onboarding.status === 'deactivated') {
-        throw new ValidationFailedError('This onboarding has been closed.');
-      }
-      if (!onboarding.firstSignedInAt && onboarding.inviteExpiresAt.getTime() <= Date.now()) {
-        throw new ValidationFailedError(expired);
-      }
-      const user = await this.auth.getUserById(invite.userId);
-      if (user.status === 'disabled') throw new ValidationFailedError('This login has been switched off.');
-      return { onboarding, user };
-    });
+    return this.tenantContext.run(
+      { organizationId: invite.organizationId, userId: null },
+      async () => {
+        const onboarding = await this.cases.findOne({
+          where: { userId: invite.userId } as FindOptionsWhere<OnboardingCase>,
+          order: { createdAt: 'DESC' },
+        });
+        const expired = 'This invite link is invalid or has expired. Ask Tethr HR for a new one.';
+        if (!onboarding || onboarding.inviteNonce !== invite.nonce)
+          throw new ValidationFailedError(expired);
+        if (onboarding.status === 'declined' || onboarding.status === 'deactivated') {
+          throw new ValidationFailedError('This onboarding has been closed.');
+        }
+        if (!onboarding.firstSignedInAt && onboarding.inviteExpiresAt.getTime() <= Date.now()) {
+          throw new ValidationFailedError(expired);
+        }
+        const user = await this.auth.getUserById(invite.userId);
+        if (user.status === 'disabled')
+          throw new ValidationFailedError('This login has been switched off.');
+        return { onboarding, user };
+      },
+    );
   }
 
-  private async ensurePreHireLogin(email: string, employerName: string): Promise<User> {
+  private async ensurePreHireLogin(email: string): Promise<User | null> {
     const existing = await this.auth.findUserByEmail(email);
     if (existing) {
       if (existing.employeeId) {
-        throw new ConflictError(
-          `${email} already has an employee login at ${employerName}, so no pre-hire login was created.`,
-        );
+        return null;
       }
       return existing;
     }
@@ -717,7 +816,10 @@ export const monthlySalaries = (
   equivalentMonthly: string | null,
 ): { monthlySalaryUsd: string | null; monthlySalaryPkr: string | null } => {
   const own = (Math.round((Number(annualSalary) / 12) * 100) / 100).toFixed(2);
-  const other = equivalentMonthly !== null && Number(equivalentMonthly) > 0 ? Number(equivalentMonthly).toFixed(2) : null;
+  const other =
+    equivalentMonthly !== null && Number(equivalentMonthly) > 0
+      ? Number(equivalentMonthly).toFixed(2)
+      : null;
   switch (currency.toUpperCase()) {
     case 'USD':
       return { monthlySalaryUsd: own, monthlySalaryPkr: other };

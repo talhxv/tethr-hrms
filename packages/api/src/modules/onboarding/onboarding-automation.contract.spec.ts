@@ -45,6 +45,7 @@ const source = (overrides: Partial<PayloadSource> = {}): PayloadSource => ({
     respondedAt: null,
     status: 'invited',
     offerLetterUrl: null,
+    offerDraftUrl: null,
     contractUrl: null,
     ndaUrl: null,
     salaryLetterUrl: null,
@@ -52,7 +53,10 @@ const source = (overrides: Partial<PayloadSource> = {}): PayloadSource => ({
   },
   employee: null,
   answers: null,
-  invite: { url: 'https://app.example.com/invite/abc', expiresAt: new Date('2026-11-27T10:00:00.000Z') },
+  invite: {
+    url: 'https://app.example.com/invite/abc',
+    expiresAt: new Date('2026-11-27T10:00:00.000Z'),
+  },
   publicApiUrl: 'https://api.example.com',
   ...overrides,
 });
@@ -66,7 +70,12 @@ describe('onboarding automation contract', () => {
       runId: RUN_ID,
       step: 'offer',
       employer: { organizationId: 'org-employer', name: 'Acme Robotics' },
-      candidate: { fullName: 'Alex Morgan', firstName: 'Alex', lastName: 'Morgan', personalEmail: 'alex@example.com' },
+      candidate: {
+        fullName: 'Alex Morgan',
+        firstName: 'Alex',
+        lastName: 'Morgan',
+        personalEmail: 'alex@example.com',
+      },
       offer: {
         employmentBasis: 'fullTime',
         employmentType: 'Full-Time',
@@ -142,7 +151,10 @@ describe('onboarding automation contract', () => {
       'Branch Code': '0042',
       'Do you have a Bank Al Habib account?': 'No',
     });
-    expect(payload.personal).toMatchObject({ nationalId: '12345-1234567-1', hasBankAlHabibAccount: 'No' });
+    expect(payload.personal).toMatchObject({
+      nationalId: '12345-1234567-1',
+      hasBankAlHabibAccount: 'No',
+    });
   });
 
   it('formats letter dates like the workflow did', () => {
@@ -156,7 +168,9 @@ describe('onboarding automation contract', () => {
 
   it('signs the exact body and accepts only the exact bearer secret', () => {
     const body = JSON.stringify({ hello: 'world' });
-    expect(signBody(SECRET, body)).toBe(`sha256=${createHmac('sha256', SECRET).update(body).digest('hex')}`);
+    expect(signBody(SECRET, body)).toBe(
+      `sha256=${createHmac('sha256', SECRET).update(body).digest('hex')}`,
+    );
     expect(isAuthorizedBearer(`Bearer ${SECRET}`, SECRET)).toBe(true);
     expect(isAuthorizedBearer(`Bearer ${SECRET}x`, SECRET)).toBe(false);
     expect(isAuthorizedBearer(undefined, SECRET)).toBe(false);
@@ -164,7 +178,12 @@ describe('onboarding automation contract', () => {
 
   it('reads a callback, accepting the workflow’s folderUrl and ignoring extra fields', () => {
     expect(
-      parseCallback({ runId: RUN_ID, documentUrl: 'https://docs.example.com/c', folderUrl: 'https://drive.example.com/f', extra: 1 }),
+      parseCallback({
+        runId: RUN_ID,
+        documentUrl: 'https://docs.example.com/c',
+        folderUrl: 'https://drive.example.com/f',
+        extra: 1,
+      }),
     ).toEqual({
       ok: true,
       value: {
@@ -172,37 +191,66 @@ describe('onboarding automation contract', () => {
         status: 'succeeded',
         message: null,
         documentUrl: 'https://docs.example.com/c',
+        gmailDraftUrl: null,
         ndaUrl: null,
         salaryLetterUrl: null,
         documentsFolderUrl: 'https://drive.example.com/f',
       },
     });
     expect(parseCallback({ runId: 'nope' })).toMatchObject({ ok: false });
-    expect(parseCallback({ runId: RUN_ID, documentUrl: 'javascript:alert(1)' })).toMatchObject({ ok: false });
+    expect(parseCallback({ runId: RUN_ID, documentUrl: 'javascript:alert(1)' })).toMatchObject({
+      ok: false,
+    });
   });
 
   it('accepts Apps Script’s own answer forwarded with the runId', () => {
     expect(
-      parseCallback({ runId: RUN_ID, success: true, error: '', docUrl: 'https://docs.example.com/d', folderUrl: 'https://drive.example.com/f' }),
+      parseCallback({
+        runId: RUN_ID,
+        success: true,
+        error: '',
+        docUrl: 'https://docs.example.com/d',
+        folderUrl: 'https://drive.example.com/f',
+      }),
     ).toMatchObject({
       ok: true,
-      value: { status: 'succeeded', documentUrl: 'https://docs.example.com/d', documentsFolderUrl: 'https://drive.example.com/f' },
+      value: {
+        status: 'succeeded',
+        documentUrl: 'https://docs.example.com/d',
+        documentsFolderUrl: 'https://drive.example.com/f',
+      },
     });
-    expect(parseCallback({ runId: RUN_ID, success: false, error: 'Template not found', docUrl: '' })).toMatchObject({
+    expect(
+      parseCallback({ runId: RUN_ID, success: false, error: 'Template not found', docUrl: '' }),
+    ).toMatchObject({
       ok: true,
       value: { status: 'failed', message: 'Template not found', documentUrl: null },
     });
-    expect(parseCallback({ runId: RUN_ID, status: 'failed', message: 'Salary missing' })).toMatchObject({
+    expect(
+      parseCallback({ runId: RUN_ID, status: 'failed', message: 'Salary missing' }),
+    ).toMatchObject({
       ok: true,
       value: { status: 'failed', message: 'Salary missing' },
     });
   });
 
   it('works out both monthly salaries from the offer', () => {
-    expect(monthlySalaries('1800000.00', 'PKR', '540.00')).toEqual({ monthlySalaryUsd: '540.00', monthlySalaryPkr: '150000.00' });
-    expect(monthlySalaries('12000.00', 'usd', '280000')).toEqual({ monthlySalaryUsd: '1000.00', monthlySalaryPkr: '280000.00' });
-    expect(monthlySalaries('12000.00', 'USD', null)).toEqual({ monthlySalaryUsd: '1000.00', monthlySalaryPkr: null });
-    expect(monthlySalaries('12000.00', 'EUR', '1')).toEqual({ monthlySalaryUsd: null, monthlySalaryPkr: null });
+    expect(monthlySalaries('1800000.00', 'PKR', '540.00')).toEqual({
+      monthlySalaryUsd: '540.00',
+      monthlySalaryPkr: '150000.00',
+    });
+    expect(monthlySalaries('12000.00', 'usd', '280000')).toEqual({
+      monthlySalaryUsd: '1000.00',
+      monthlySalaryPkr: '280000.00',
+    });
+    expect(monthlySalaries('12000.00', 'USD', null)).toEqual({
+      monthlySalaryUsd: '1000.00',
+      monthlySalaryPkr: null,
+    });
+    expect(monthlySalaries('12000.00', 'EUR', '1')).toEqual({
+      monthlySalaryUsd: null,
+      monthlySalaryPkr: null,
+    });
   });
 
   describe('stops a step the workflow could not finish', () => {
@@ -231,41 +279,79 @@ describe('onboarding automation contract', () => {
     });
 
     it('needs both currencies', () => {
-      expect(stepBlocker(hire({ monthlySalaryPkr: null }), 'offer', KEYS)).toMatch(/both USD and PKR/);
+      expect(stepBlocker(hire({ monthlySalaryPkr: null }), 'offer', KEYS)).toMatch(
+        /both USD and PKR/,
+      );
     });
 
     it('has no client-side intern contract', () => {
       expect(stepBlocker(hire({ employmentBasis: 'intern' }), 'offer', KEYS)).toBeNull();
-      expect(stepBlocker(hire({ employmentBasis: 'intern' }), 'contract', KEYS)).toMatch(/no contract template for an intern/);
+      expect(stepBlocker(hire({ employmentBasis: 'intern' }), 'contract', KEYS)).toMatch(
+        /no contract template for an intern/,
+      );
       expect(
-        stepBlocker(hire({ employmentBasis: 'intern', organizationId: 'org-tethr' as OnboardingCase['organizationId'] }), 'contract', KEYS),
+        stepBlocker(
+          hire({
+            employmentBasis: 'intern',
+            organizationId: 'org-tethr' as OnboardingCase['organizationId'],
+          }),
+          'contract',
+          KEYS,
+        ),
       ).toBeNull();
     });
 
     it('needs part-time dates for a client-side part-time contract', () => {
-      expect(stepBlocker(hire({ employmentBasis: 'partTime' }), 'contract', KEYS)).toMatch(/part-time start and end dates/);
+      expect(stepBlocker(hire({ employmentBasis: 'partTime' }), 'contract', KEYS)).toMatch(
+        /part-time start and end dates/,
+      );
       expect(
-        stepBlocker(hire({ employmentBasis: 'partTime', partTimeStartDate: '2026-12-01', partTimeEndDate: '2027-02-28' }), 'contract', KEYS),
+        stepBlocker(
+          hire({
+            employmentBasis: 'partTime',
+            partTimeStartDate: '2026-12-01',
+            partTimeEndDate: '2027-02-28',
+          }),
+          'contract',
+          KEYS,
+        ),
       ).toBeNull();
     });
 
     it('needs the Drive folder for the contract step, which also files the salary letter', () => {
-      expect(stepBlocker(hire({ documentsFolderUrl: null }), 'contract', KEYS)).toMatch(/Drive folder/);
+      expect(stepBlocker(hire({ documentsFolderUrl: null }), 'contract', KEYS)).toMatch(
+        /Drive folder/,
+      );
       expect(stepBlocker(hire({ documentsFolderUrl: null }), 'offer', KEYS)).toBeNull();
     });
   });
 
   it('files each step’s document in the right place', () => {
-    const onboarding = { offerLetterUrl: null, contractUrl: null, ndaUrl: null, salaryLetterUrl: null, documentsFolderUrl: null } as OnboardingCase;
-    applyDocuments(onboarding, 'offer', { documentUrl: 'https://x.test/o', ndaUrl: null, salaryLetterUrl: null, documentsFolderUrl: null });
+    const onboarding = {
+      offerLetterUrl: null,
+      offerDraftUrl: null,
+      contractUrl: null,
+      ndaUrl: null,
+      salaryLetterUrl: null,
+      documentsFolderUrl: null,
+    } as OnboardingCase;
+    applyDocuments(onboarding, 'offer', {
+      documentUrl: 'https://x.test/o',
+      gmailDraftUrl: 'https://mail.google.com/mail/u/0/#drafts/draft-id',
+      ndaUrl: null,
+      salaryLetterUrl: null,
+      documentsFolderUrl: null,
+    });
     applyDocuments(onboarding, 'contract', {
       documentUrl: 'https://x.test/c',
+      gmailDraftUrl: null,
       ndaUrl: 'https://x.test/n',
       salaryLetterUrl: 'https://x.test/s',
       documentsFolderUrl: 'https://x.test/f',
     });
     expect(onboarding).toEqual({
       offerLetterUrl: 'https://x.test/o',
+      offerDraftUrl: 'https://mail.google.com/mail/u/0/#drafts/draft-id',
       contractUrl: 'https://x.test/c',
       ndaUrl: 'https://x.test/n',
       salaryLetterUrl: 'https://x.test/s',
@@ -291,9 +377,26 @@ describe('the contract step makes both letters', () => {
         status: 'succeeded',
         message: null,
         documentUrl: 'https://x.test/c',
+        gmailDraftUrl: null,
         ndaUrl: 'https://x.test/n',
         salaryLetterUrl: 'https://x.test/s',
         documentsFolderUrl: 'https://x.test/f',
+      },
+    });
+  });
+
+  it('returns the exact Gmail offer draft URL separately from the generated letter', () => {
+    const parsed = parseCallback({
+      runId: RUN_ID,
+      success: true,
+      docUrl: 'https://docs.google.com/document/d/offer-letter',
+      gmailDraftUrl: 'https://mail.google.com/mail/u/0/#drafts/draft-id',
+    });
+    expect(parsed).toMatchObject({
+      ok: true,
+      value: {
+        documentUrl: 'https://docs.google.com/document/d/offer-letter',
+        gmailDraftUrl: 'https://mail.google.com/mail/u/0/#drafts/draft-id',
       },
     });
   });
@@ -332,6 +435,8 @@ describe('the contract step makes both letters', () => {
       contractUrl: 'https://drive.example.com/c',
       note: 'Already has a Bank Al Habib account; no letter needed',
     });
-    expect(message).toContain('Salary account letter: not made (Already has a Bank Al Habib account; no letter needed)');
+    expect(message).toContain(
+      'Salary account letter: not made (Already has a Bank Al Habib account; no letter needed)',
+    );
   });
 });

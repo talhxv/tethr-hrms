@@ -22,7 +22,11 @@ const USER = toId<UserId>('user-1');
 const OFFER_ID = 'offer-1';
 
 const buildService = (
-  options: { offers?: Partial<Offer>[]; offer?: Partial<Offer>; posting?: Partial<JobPosting> } = {},
+  options: {
+    offers?: Partial<Offer>[];
+    offer?: Partial<Offer>;
+    posting?: Partial<JobPosting>;
+  } = {},
 ) => {
   const offer = {
     id: OFFER_ID,
@@ -78,7 +82,12 @@ const buildService = (
       if (entity === JobPosting) return Promise.resolve(posting);
       return Promise.resolve(null);
     }),
-    save: jest.fn((value: unknown) => Promise.resolve(value)),
+    save: jest.fn((value: unknown) => {
+      if (value && typeof value === 'object' && 'baseSalary' in value) {
+        return Promise.resolve({ id: OFFER_ID, ...(value as object) });
+      }
+      return Promise.resolve(value);
+    }),
     create: jest.fn((_entity: unknown, value: unknown) => value),
     transaction: jest.fn(),
   };
@@ -165,6 +174,28 @@ const buildService = (
 };
 
 describe('OfferService', () => {
+  it('creates a database draft and atomically requests its Gmail draft', async () => {
+    const { service, manager, dataSource, publisher } = buildService();
+
+    const record = await service.createOffer({
+      applicationId: 'application-1',
+      baseSalary: 90000,
+      salaryCurrency: 'usd',
+      startDate: '2026-10-01',
+    });
+
+    expect(record.offer).toMatchObject({ status: 'draft', sentAt: null });
+    expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+    expect(publisher.publishWithin).toHaveBeenCalledWith(manager, {
+      name: 'offer.created',
+      payload: {
+        offerId: OFFER_ID,
+        applicationId: 'application-1',
+        createdByUserId: 'user-hr',
+      },
+    });
+  });
+
   it('refuses a second active offer for the same application', async () => {
     const { service } = buildService({ offers: [{ status: 'sent' } as Offer] });
 
@@ -275,9 +306,7 @@ describe('OfferService', () => {
 
     await service.withdraw(OFFER_ID);
 
-    expect(manager.save).not.toHaveBeenCalledWith(
-      expect.objectContaining({ outcome: 'rejected' }),
-    );
+    expect(manager.save).not.toHaveBeenCalledWith(expect.objectContaining({ outcome: 'rejected' }));
   });
 
   it('acceptance locks the offer, hires into the client workspace, and closes the loop in one transaction', async () => {
@@ -434,11 +463,7 @@ describe('OfferService', () => {
     await service.accept(OFFER_ID, USER);
 
     // The title-resolved position is never filled; the request's actual link is.
-    expect(positions.setStatus).not.toHaveBeenCalledWith(
-      'position-1',
-      'filled',
-      expect.anything(),
-    );
+    expect(positions.setStatus).not.toHaveBeenCalledWith('position-1', 'filled', expect.anything());
     expect(positions.setStatus).toHaveBeenCalledWith('position-9', 'filled', expect.anything());
   });
 
@@ -468,6 +493,8 @@ describe('OfferService', () => {
   it('refuses acceptance of an offer that was never sent', async () => {
     const { service } = buildService({ offer: { status: 'draft' } });
 
-    await expect(service.accept(OFFER_ID, USER)).rejects.toThrow('Only a sent offer can be accepted');
+    await expect(service.accept(OFFER_ID, USER)).rejects.toThrow(
+      'Only a sent offer can be accepted',
+    );
   });
 });

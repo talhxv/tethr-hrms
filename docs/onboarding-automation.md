@@ -6,7 +6,7 @@
 ## In one paragraph
 
 Today HR starts each step from the Notion **Employees** database (set Status, press
-*Start Automation*). From now on HR starts the same steps from the HRMS (Hiring →
+_Start Automation_). From now on HR starts the same steps from the HRMS (Hiring →
 Candidates → the candidate's onboarding panel). The HRMS calls **your existing
 webhook** with a body that **looks exactly like the Notion page you read today**:
 same property names, same `Status` values, both salaries filled, and `Client`
@@ -14,6 +14,12 @@ carrying the same client ids your Switch nodes already match. So the Switches, t
 templates, the salary sub-workflow, Apps Script and Slack all stay as they are.
 **You change four things** (below). The documents, Gmail drafts and Slack messages
 come out exactly as today.
+
+**Offer timing in the HRMS:** HR creates the offer in the Candidates page; that
+creates an internal draft and asynchronously asks this workflow to prepare a
+Gmail draft. HR opens and sends that email in Gmail. Only after sending does HR
+click **Mark sent** in the HRMS. Creating an offer never sends an email, and
+**Mark sent** only records that HR has sent it; it does not call Gmail.
 
 **Two steps, not three.** HR runs **offer** (offer letter and portal invite) and
 **contract**. The contract step now makes the contract, the NDA **and** the salary
@@ -28,6 +34,10 @@ separate salary-letter step and no `Salary Letter - Review` status.
   carries on into the salary letter by itself.
 - `If - Salary exists`: the HRMS always sends **both** `Salary (USD)` and `Salary (PKR)`
   (monthly), and won't start a step without them.
+- The offer callback should include `gmailDraftUrl` pointing to the draft created
+  by Gmail. The HRMS stores it separately from `docUrl` and shows **Open Gmail
+  draft** on the candidate. If the callback omits it, HR can open Gmail's Drafts
+  folder from that screen.
 - `Switch - Client` / `Switch - Client1`: `Client.relation[0].id` is the **same client id**
   you match today. HR enters it per employer in HRMS Settings → Automations.
 - `Switch - Emp Type…`: `Employment Type` is `Full-Time`, `Part-Time` or `Intern`.
@@ -44,10 +54,10 @@ separate salary-letter step and no `Salary Letter - Review` status.
 The HRMS keeps track of each step itself, so instead of updating the Notion page,
 tell the HRMS the step finished. Replace each node with an **HTTP Request** node:
 
-| Replace | Sits after | Then continues to (unchanged) |
-|---|---|---|
-| `Stage set to "Offer Letter - Sent"` | `If - HTTPS worked` (true) | `Success message` |
-| `Stage set to "Salary Letter - Generated"` (the **end** of the contract run) | `If - HTTPS worked2` (true) | `Send a message4` |
+| Replace                                                                      | Sits after                  | Then continues to (unchanged) |
+| ---------------------------------------------------------------------------- | --------------------------- | ----------------------------- |
+| `Stage set to "Offer Letter - Sent"`                                         | `If - HTTPS worked` (true)  | `Success message`             |
+| `Stage set to "Salary Letter - Generated"` (the **end** of the contract run) | `If - HTTPS worked2` (true) | `Send a message4`             |
 
 `Stage set to "Offer Letter - Sent"1` (after `If - HTTPS worked1`) is **not** replaced
 by a callback: the contract run is not finished yet. See the next section.
@@ -64,8 +74,10 @@ HTTP Request settings:
 {{ { runId: $('Webhook').item.json.body.runId, ...$('HTTP Request - To AppScript').item.json } }}
 ```
 
-For the offer, forward the Apps Script node `HTTP Request - To AppScript`. For the
-contract run, see the next section. The HRMS reads `success`, `error`, `docUrl`,
+For the offer, forward the Apps Script node `HTTP Request - To AppScript` and
+include `gmailDraftUrl` from the Gmail draft node's returned draft id, for example
+`https://mail.google.com/mail/u/0/#drafts/<draft-id>`. For the contract run, see
+the next section. The HRMS reads `success`, `error`, `docUrl`, `gmailDraftUrl`,
 `ndaUrl`, `salaryLetterUrl` and `folderUrl` and ignores the rest. **Keep the Slack
 success messages after it** (or drop them: the HRMS now posts the document links
 itself, see "Slack").
@@ -165,15 +177,15 @@ unchanged. Keys in `body.form`:
 These used to make the workflow stop without a message, or print blanks. The HRMS
 now refuses to start the step and tells HR why:
 
-| Situation | HRMS message |
-|---|---|
-| Employer has no client id | "… is not linked to a workflow client yet" |
-| Salary missing in USD or PKR | "Add the monthly salary in both USD and PKR first" |
-| Contract for an intern at a client (no template) | "There is no contract template for an intern placed at …" |
-| Client part-time contract without dates | "Add the part-time start and end dates first" |
-| Contract step without a Drive folder (it files the salary letter there too) | "Run the offer step first, or add the folder link by hand" |
-| Employer has no employee ID code (PWR, SYN, TET) | "… has no employee ID code yet. Add it in Settings → Automations" |
-| Contract step before the form / acceptance | Clear message per case |
+| Situation                                                                   | HRMS message                                                      |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Employer has no client id                                                   | "… is not linked to a workflow client yet"                        |
+| Salary missing in USD or PKR                                                | "Add the monthly salary in both USD and PKR first"                |
+| Contract for an intern at a client (no template)                            | "There is no contract template for an intern placed at …"         |
+| Client part-time contract without dates                                     | "Add the part-time start and end dates first"                     |
+| Contract step without a Drive folder (it files the salary letter there too) | "Run the offer step first, or add the folder link by hand"        |
+| Employer has no employee ID code (PWR, SYN, TET)                            | "… has no employee ID code yet. Add it in Settings → Automations" |
+| Contract step before the form / acceptance                                  | Clear message per case                                            |
 
 ## Questions for you
 
@@ -205,19 +217,50 @@ same facts in plain fields (`version` 4):
   "runId": "…",
   "step": "offer | contract",
   "employer": { "organizationId": "…", "name": "PwrTech" },
-  "candidate": { "fullName": "Alex Morgan", "firstName": "Alex", "lastName": "Morgan", "personalEmail": "…", "phone": "…" },
+  "candidate": {
+    "fullName": "Alex Morgan",
+    "firstName": "Alex",
+    "lastName": "Morgan",
+    "personalEmail": "…",
+    "phone": "…"
+  },
   "offer": {
-    "jobTitle": "…", "employmentBasis": "fullTime|partTime|intern", "employmentType": "Full-Time",
-    "currency": "USD", "monthlySalary": 1000, "monthlySalaryUsd": 1000, "monthlySalaryPkr": 280000,
-    "startDate": "2026-12-15", "probationDays": 90, "noticePeriodDays": 30,
-    "partTimeStartDate": null, "partTimeEndDate": null,
-    "validUntil": "2026-11-30T10:00:00.000Z", "validTill": "November 30, 2026"
+    "jobTitle": "…",
+    "employmentBasis": "fullTime|partTime|intern",
+    "employmentType": "Full-Time",
+    "currency": "USD",
+    "monthlySalary": 1000,
+    "monthlySalaryUsd": 1000,
+    "monthlySalaryPkr": 280000,
+    "startDate": "2026-12-15",
+    "probationDays": 90,
+    "noticePeriodDays": 30,
+    "partTimeStartDate": null,
+    "partTimeEndDate": null,
+    "validUntil": "2026-11-30T10:00:00.000Z",
+    "validTill": "November 30, 2026"
   },
   "employee": { "id": "…", "employeeNumber": "TTR-045" },
-  "personal": { "nationalId": "…", "address": "…", "city": "…", "hasBankAlHabibAccount": "No", "bankBranchAddress": "…", "bankBranchCode": "…" },
+  "personal": {
+    "nationalId": "…",
+    "address": "…",
+    "city": "…",
+    "hasBankAlHabibAccount": "No",
+    "bankBranchAddress": "…",
+    "bankBranchCode": "…"
+  },
   "portal": { "inviteUrl": "…", "inviteExpiresAt": "…" },
-  "documents": { "offerLetterUrl": null, "contractUrl": null, "ndaUrl": null, "salaryLetterUrl": null, "documentsFolderUrl": null },
-  "callback": { "url": "https://api.tethrhq.com/automations/onboarding/callback", "method": "POST" },
+  "documents": {
+    "offerLetterUrl": null,
+    "contractUrl": null,
+    "ndaUrl": null,
+    "salaryLetterUrl": null,
+    "documentsFolderUrl": null
+  },
+  "callback": {
+    "url": "https://api.tethrhq.com/automations/onboarding/callback",
+    "method": "POST"
+  },
   "data": { "id": "<runId>", "properties": { "Status": {}, "Full Name": {}, "…": {} } },
   "form": { "Employee ID": "TTR-045", "CNIC (Format: XXXXX-XXXXXXX-X)": "…", "…": "…" }
 }
@@ -235,8 +278,10 @@ wrong secret, `404` unknown run, `503` not configured. A repeat call is harmless
    `PUBLIC_APP_URL=https://app.tethrhq.com`, optionally `PRE_HIRE_OFFER_VALID_DAYS`
    (default 2). For "Email portal invite": `RESEND_API_KEY` and `EMAIL_FROM`
    (otherwise HR copies the link by hand).
-2. Apply migrations `1793730000000-PreHireOnboarding` and
-   `1793740000000-OnboardingWorkflowFit`, one at a time.
+2. Apply migrations `1793730000000-PreHireOnboarding`,
+   `1793740000000-OnboardingWorkflowFit`, `1793780000000-OfferEngagementColumns`
+   and `1793790000000-OfferGmailDraftLink`, one at a time. The offer-column
+   repair is idempotent on databases where those columns already exist.
 3. Redeploy API and web. In Settings → Automations: webhook URL, and for each employer the
    client id, the **employee ID code** and the **next number** (carrying on from Notion:
    PwrTech `PWR` next 13, SynAck `SYN` next 6, Tethr `TET` next 8), then turn it on.

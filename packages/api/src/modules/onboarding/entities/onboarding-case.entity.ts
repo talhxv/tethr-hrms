@@ -147,6 +147,11 @@ export class OnboardingCase extends TenantScopedEntity {
   @Column({ type: 'text', nullable: true })
   offerLetterUrl!: string | null;
 
+  // Deep link to the Gmail draft HR reviews and sends. Kept separately from
+  // offerLetterUrl, which is the generated document itself.
+  @Column({ type: 'text', nullable: true })
+  offerDraftUrl!: string | null;
+
   @Column({ type: 'text', nullable: true })
   contractUrl!: string | null;
 

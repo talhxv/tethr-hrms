@@ -1,4 +1,14 @@
-import { addIsoDays, toId, type ApplicationId, type EmploymentBasis, type EmployeeId, type HiringRequestId, type OrganizationId, type PositionId, type UserId } from '@hrms/shared';
+import {
+  addIsoDays,
+  toId,
+  type ApplicationId,
+  type EmploymentBasis,
+  type EmployeeId,
+  type HiringRequestId,
+  type OrganizationId,
+  type PositionId,
+  type UserId,
+} from '@hrms/shared';
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, type EntityManager, type FindOptionsWhere } from 'typeorm';
@@ -13,7 +23,12 @@ import { AssignmentService } from '../assignment/assignment.service';
 import { EmployeeService } from '../employee/employee.service';
 import { PositionService } from '../position/position.service';
 
-import { APPLICATION_REPOSITORY, CANDIDATE_REPOSITORY, JOB_POSTING_REPOSITORY, OFFER_REPOSITORY } from './ats.tokens';
+import {
+  APPLICATION_REPOSITORY,
+  CANDIDATE_REPOSITORY,
+  JOB_POSTING_REPOSITORY,
+  OFFER_REPOSITORY,
+} from './ats.tokens';
 import { Application } from './entities/application.entity';
 import { Candidate } from './entities/candidate.entity';
 import { HiringRequest } from './entities/hiring-request.entity';
@@ -78,29 +93,50 @@ export class OfferService {
     if (input.baseSalary <= 0) {
       throw new ValidationFailedError('Base salary must be positive');
     }
-    const offer = await this.offers.save(
-      this.offers.create({
-        applicationId: input.applicationId,
-        baseSalary: input.baseSalary.toFixed(2),
-        salaryCurrency: input.salaryCurrency.toUpperCase(),
-        startDate: input.startDate,
-        probationDays: input.probationDays ?? null,
-        noticePeriodDays: input.noticePeriodDays ?? null,
-        employmentBasis: input.employmentBasis ?? 'fullTime',
-        partTimeStartDate: input.employmentBasis === 'partTime' ? (input.partTimeStartDate ?? null) : null,
-        partTimeEndDate: input.employmentBasis === 'partTime' ? (input.partTimeEndDate ?? null) : null,
-        equivalentMonthlySalary:
-          input.equivalentMonthlySalary && input.equivalentMonthlySalary > 0
-            ? input.equivalentMonthlySalary.toFixed(2)
-            : null,
-        extras: [...(input.extras ?? [])],
-        status: 'draft',
-        sentAt: null,
-        respondedAt: null,
-        hiredEmployeeId: null,
-        notes: input.notes ?? null,
-      }),
-    );
+    const createdByUserId = this.tenantContext.getUserId();
+    if (!createdByUserId) {
+      throw new ValidationFailedError('A signed-in member of staff must create the offer.');
+    }
+    const organizationId = this.tenantContext.getOrganizationId();
+    const offer = await this.dataSource.transaction(async (manager) => {
+      const saved = await manager.save(
+        manager.create(Offer, {
+          organizationId,
+          applicationId: input.applicationId,
+          baseSalary: input.baseSalary.toFixed(2),
+          salaryCurrency: input.salaryCurrency.toUpperCase(),
+          startDate: input.startDate,
+          probationDays: input.probationDays ?? null,
+          noticePeriodDays: input.noticePeriodDays ?? null,
+          employmentBasis: input.employmentBasis ?? 'fullTime',
+          partTimeStartDate:
+            input.employmentBasis === 'partTime' ? (input.partTimeStartDate ?? null) : null,
+          partTimeEndDate:
+            input.employmentBasis === 'partTime' ? (input.partTimeEndDate ?? null) : null,
+          equivalentMonthlySalary:
+            input.equivalentMonthlySalary && input.equivalentMonthlySalary > 0
+              ? input.equivalentMonthlySalary.toFixed(2)
+              : null,
+          extras: [...(input.extras ?? [])],
+          status: 'draft',
+          sentAt: null,
+          respondedAt: null,
+          hiredEmployeeId: null,
+          notes: input.notes ?? null,
+        }),
+      );
+      // Creating an offer prepares (but does not send) its Gmail draft. The
+      // offer remains draft until HR sends the email and confirms that below.
+      await this.publisher.publishWithin(manager, {
+        name: 'offer.created',
+        payload: {
+          offerId: saved.id,
+          applicationId: toId<ApplicationId>(saved.applicationId),
+          createdByUserId: toId<UserId>(createdByUserId),
+        },
+      });
+      return saved;
+    });
     return this.compose(offer);
   }
 
