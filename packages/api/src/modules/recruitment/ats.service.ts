@@ -774,6 +774,10 @@ export class AtsService {
           phone: bounded(byMap.get('candidate.phone'), 64),
           linkedin: bounded(byMap.get('candidate.linkedin'), 320),
           portfolio: bounded(byMap.get('candidate.portfolio'), 320),
+          // This path only ever runs for a public application submission, so the
+          // person arrived through the form. Without it createCandidate falls
+          // back to 'manual' and the Candidates page says "Added by hand".
+          source: 'form',
         },
         target,
       );

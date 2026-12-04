@@ -212,7 +212,11 @@ describe('AtsService', () => {
 
     expect(application).not.toBeNull();
     expect(candidates.create).toHaveBeenCalledWith(
-      expect.objectContaining({ fullName: 'Ada Lovelace', email: 'ada@example.com' }),
+      expect.objectContaining({
+        fullName: 'Ada Lovelace',
+        email: 'ada@example.com',
+        source: 'form',
+      }),
     );
     expect(applications.create).toHaveBeenCalledWith(
       expect.objectContaining({
