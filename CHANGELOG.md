@@ -8,6 +8,7 @@ Major features and changes, newest first.
 
 | Version | Release |
 |---|---|
+| 1.6.1 | Offer drafts and upload fixes |
 | 1.6.0 | Pre-hire onboarding |
 | 1.5.0 | Website leads |
 | 1.4.0 | Custom apply links |
@@ -25,6 +26,28 @@ Major features and changes, newest first.
 | 0.1.0 | Workspaces and clients |
 
 ---
+
+## 1.6.1: Offer drafts and upload fixes
+
+### Added
+- The candidate’s onboarding panel shows the Gmail draft state and an **Open Gmail draft** link, and offers a retry when the workflow could not prepare the draft.
+- The Gmail draft link is stored separately from the generated offer letter.
+
+### Changed
+- **Create offer** now creates an internal draft and asks the onboarding workflow to prepare a Gmail draft. It no longer marks the offer as sent or sends an email.
+- HR reviews and sends the email in Gmail, then clicks **Mark sent** in the HRMS. The candidate portal is prepared only after that.
+- An email that already belongs to an employee no longer blocks draft generation and does not get a second portal login.
+- The Candidates page labels an unsent offer **Offer draft**.
+
+### Fixed
+- CV and other file uploads no longer fail when the storage bucket is missing. The API checks for the bucket at startup, creates it privately when it is absent, and names the real cause when storage is misconfigured.
+- Applicants who arrived through the application form no longer show as **Added by hand**.
+- The offer-draft columns are now recorded in the migration history instead of being unmanaged schema.
+
+### Upgrade notes
+- Run migrations `1793780000000-OfferEngagementColumns` and `1793790000000-OfferGmailDraftLink`.
+- `STORAGE_AUTO_CREATE_BUCKET` defaults to `true`; set it to `false` only when infrastructure provisions the bucket.
+- To correct candidates created before this release, run `npm run backfill:candidate-source -w @hrms/api`.
 
 ## 1.6.0: Pre-hire onboarding
 
