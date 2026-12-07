@@ -140,8 +140,7 @@ Source: the Launch tracker tab of the internal-launch Google Sheet (§7).
 | 15, 16, 26, 27 | Data completeness | Partial | HR review in the app. Departments, managers and document links still missing. | — |
 | 30 | Leave data for client workspaces | Partial | PwrTech and SynAck need holiday calendars; 2027 calendar once announced | TET-304 |
 | 33, 35, 36, 41 | HR and Finance onboarding, module guides, staff comms | Unverified or awaiting review | HR and Finance review their guide sections | — |
-| 3 | Production environment | Gap | Formally confirm the VPS setup as production | TET-303 |
-| 6 | Release versioning | Unverified | Now covered by the versioned changelog. Mark it done or add git tags. | — |
+| 3 | Production environment | In use, awaiting formal sign-off | Formally confirm the VPS setup as production | TET-303 |
 | 22, 37 | BoD role and onboarding | Deferred | Define the role and its data scope | TET-305 |
 
 ### 5b. Bugs (QA log)
@@ -263,7 +262,7 @@ Engineering hardening from the September 2026 audit has its own Linear project (
 
 ## 8. Known gaps in this snapshot
 
-- The **launch tracker's latest notes are from 24 Nov**. Anything decided since then may not be in it.
+- The **launch tracker Google Sheet was brought up to date on 7 Dec**. Each open row names its Linear issue, and the Activity log has entries for 26 Nov to 7 Dec.
 - Dates for releases 1.1.0–1.5.0 are approximate, taken from the commit order.
 - Whether Render has been retired, whether production email works, and whether the 1.6.x migrations ran in production all need confirming.
 
@@ -271,7 +270,7 @@ Engineering hardening from the September 2026 audit has its own Linear project (
 
 ## 9. Suggested first tasks for the AI
 
-1. **Bring the internal launch Google Sheet up to date** (latest notes are from 24 Nov). Mark item 2 for the VPS move and item 6 for versioning via the changelog, and link each open row to its Linear issue (§5a).
+1. **Keep the three trackers in step.** Linear, the launch Google Sheet and the QA sheet were all brought up to date on 7 Dec. When an item changes in one, update the others, and add a row to the sheet's Activity log.
 2. **Write a one-page management status update** from §3–§5: shipped since launch, live vs not live, blockers, and decisions needed with an owner for each.
 3. **Turn §5d into a decision log** with an owner and a target date for each decision.
 4. **Draft the Finance request**: a plain-language list of what Finance must send to start the payroll parallel run (tracker item 40).
