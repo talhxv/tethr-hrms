@@ -4,6 +4,7 @@
 **Current version in production:** 1.6.1 (released 5 December 2026)
 **Live app:** https://app.tethrhq.com · **API:** https://api.tethrhq.com
 **Code:** https://github.com/talhxv/tethr-hrms (branch `main`)
+**Linear tracker:** groomed against the code and changelog on 7 Dec 2026, so it now matches this file
 
 ---
 
@@ -85,6 +86,8 @@ Source: `CHANGELOG.md` (versioned release notes) and the Slack-ready summary in 
 | 0.1.0 | Aug–Sep | Workspaces and clients | Client records and workspaces, a Tethr admin in each workspace, one email across several workspaces. |
 
 > The changelog covers one maintainer's work. Finance, the hiring pipeline (ATS), the interface rebuild and the reliability work by other contributors were built earlier and are listed below from the Linear tracker.
+>
+> In Linear, each release since the launch has a Done issue: TET-291 (1.0), TET-292 (1.1), TET-293 (1.2), TET-294 (1.3–1.4), TET-295 (1.5), TET-296 (1.6.0), TET-297 (1.6.1). The onboarding intake links (0.6.0) are TET-286.
 
 ### Capability map: what exists in the product today
 
@@ -124,29 +127,29 @@ Source: `CHANGELOG.md` (versioned release notes) and the Slack-ready summary in 
 ### 5a. Launch tracker items still not done
 Source: the Launch tracker tab of the internal-launch Google Sheet (§7).
 
-| # | Item | Status | What's needed |
-|---|---|---|---|
-| 42 | Launch owner and go/no-go | Partial | Name one launch owner |
-| 18–21, 39, 9 | Role access (super admin, admin, HR, Finance, sensitive fields) | Tested, awaiting sign-off | Launch owner, HR and Finance sign the access matrix. Decide whether client roles may see staff home address and phone. |
-| 5 | Monitoring | Partial | Name an alert owner; add API error tracking |
-| 4, 17 | Email and emailed password resets | Partial | Configure the Resend key and sender address; confirm delivery |
-| 8 | Rollback | Partial | Rehearse a deploy rollback (now on Coolify, not Render) |
-| 11 | Basic security policies | Partial | Access policy, incident path, session review |
-| 13 | Activity log screen | Partial | Decide whether to build one or export audit records on request |
-| 23–25, 40 | Payslips, salary increases, bonuses, payroll parallel run | Waiting on Finance | Finance to send: salary split, deductions, tax approach, confirmed gross pay, run rules, one October payslip to compare against |
-| 15, 16, 26, 27 | Data completeness | Partial | HR review in the app. Departments, managers and document links still missing. |
-| 30 | Leave data for client workspaces | Partial | PwrTech and SynAck need holiday calendars; 2027 calendar once announced |
-| 33, 35, 36, 41 | HR and Finance onboarding, module guides, staff comms | Unverified or awaiting review | HR and Finance review their guide sections |
-| 3 | Production environment | Gap | Formally confirm the VPS setup as production |
-| 6 | Release versioning | Unverified | Now covered by the versioned changelog. Mark it done or add git tags. |
-| 22, 37 | BoD role and onboarding | Deferred | Define the role and its data scope |
+| # | Item | Status | What's needed | Linear |
+|---|---|---|---|---|
+| 42 | Launch owner and go/no-go | Partial | Name one launch owner | TET-302 |
+| 18–21, 39, 9 | Role access (super admin, admin, HR, Finance, sensitive fields) | Tested, awaiting sign-off | Launch owner, HR and Finance sign the access matrix. Decide whether client roles may see staff home address and phone. | TET-302 |
+| 5 | Monitoring | Partial | Name an alert owner; add API error tracking | TET-299 |
+| 4, 17 | Email and emailed password resets | Partial | Configure the Resend key and sender address; confirm delivery | TET-300, TET-75 |
+| 8 | Rollback | Partial | Rehearse a deploy rollback (now on Coolify, not Render) | TET-303 |
+| 11 | Basic security policies | Partial | Access policy, incident path, session review | — |
+| 13 | Activity log screen | Partial | Decide whether to build one or export audit records on request | TET-306 |
+| 23–25, 40 | Payslips, salary increases, bonuses, payroll parallel run | Waiting on Finance | Finance to send: salary split, deductions, tax approach, confirmed gross pay, run rules, one October payslip to compare against | TET-301 |
+| 15, 16, 26, 27 | Data completeness | Partial | HR review in the app. Departments, managers and document links still missing. | — |
+| 30 | Leave data for client workspaces | Partial | PwrTech and SynAck need holiday calendars; 2027 calendar once announced | TET-304 |
+| 33, 35, 36, 41 | HR and Finance onboarding, module guides, staff comms | Unverified or awaiting review | HR and Finance review their guide sections | — |
+| 3 | Production environment | Gap | Formally confirm the VPS setup as production | TET-303 |
+| 6 | Release versioning | Unverified | Now covered by the versioned changelog. Mark it done or add git tags. | — |
+| 22, 37 | BoD role and onboarding | Deferred | Define the role and its data scope | TET-305 |
 
 ### 5b. Bugs (QA log)
 Source: the QA Google Sheet (§7). 6 bugs logged; 5 fixed.
 
 | ID | Severity | Status | Bug |
 |---|---|---|---|
-| **QA-004** | **High** | **Open** | An employee who forgets to check out for about 6 weeks can never check out (technical error), and HR cannot close the session for them. Shorter forgotten sessions save unrealistic days (e.g. 200 hours). |
+| **QA-004** | **High** | **Open** (Linear TET-298) | An employee who forgets to check out for about 6 weeks can never check out (technical error), and HR cannot close the session for them. Shorter forgotten sessions save unrealistic days (e.g. 200 hours). |
 | QA-006 | High | Fixed | App showed a "max clients reached" database error instead of loading |
 | QA-002 | Medium | Fixed | Closing settings reopened settings after "Add your first client" |
 | QA-001, 003, 005 | Low | Fixed | Profile card overflow, feedback wording, attendance decimals |
@@ -155,7 +158,7 @@ Source: the QA Google Sheet (§7). 6 bugs logged; 5 fixed.
 - **Pre-hire onboarding (1.6.x):** shipped in code. Still to check: the automations team has its handoff doc and the shared secret, the production migrations have run, and HR has done a first real hire end to end.
 - **Assets module** (Linear TET-103, TET-287): in progress on a local machine. Code and 2 database migrations exist but have **not been committed, deployed or applied** to the database.
 - **Employee record form** branch (`talhxv/employee-record-form`): parked in a separate worktree.
-- **UI revamp ("v0 → v1"):** motion and animation, a cleaner and more minimal interface, simpler flows. **On hold** until the product owner starts it. Direction must be shown before any build.
+- **UI revamp ("v0 → v1", Linear TET-307):** motion and animation, a cleaner and more minimal interface, simpler flows. **On hold** until the product owner starts it. Direction must be shown before any build.
 - **Hiring move from Notion:** hiring today still runs mostly in Notion (applications DB, interviews, Employees DB with Status tags and an n8n button). The plan is to run new openings fully in the HRMS. Leads and job postings have already moved.
 
 ### 5d. Open decisions (owner or management)
@@ -172,37 +175,49 @@ Source: the QA Google Sheet (§7). 6 bugs logged; 5 fixed.
 
 The original roadmap runs in dependency order: Phase 0 Platform → 1 Core HR → 2 Time off and attendance → 3 Pay → 4 Lifecycle and talent → 5 Services and insight. Phases 0–3 are built, and most of the Phase 4 hiring pipeline is built. Below is everything not yet done, from the Linear **HRMS Platform – Build Tracker** (§7).
 
-**Note:** Linear was last groomed in mid-September to early November 2026. Items shipped since then (job postings, onboarding, leads, launch hardening) are not reflected there. Some "Todo" items below may now be partly or fully done. Check them against the code and changelog before planning.
+**Note:** Linear was groomed against the code and changelog on 7 Dec 2026:
+- TET-69 (unguarded API operations), TET-79 (diagram docs) and TET-226 (permission caching) were closed as already done.
+- TET-74 (storage) and TET-75 (auth hardening) moved to In Progress, with notes on what's left.
+- Shipped releases were added as Done (TET-291 to TET-297).
+- Open launch items were added as new issues (TET-298 to TET-307).
+- The project status is now In Progress, with a status update posted.
 
 ### Near term: hardening and finishing what's live
-| Linear | Item | Priority |
-|---|---|---|
-| — | Fix QA-004 (stale check-in sessions) | High |
-| TET-70 | CI pipeline: type check, lint, tests and build on every PR | Urgent |
-| TET-69 | Guard the remaining unprotected API operations (education, work history, clients). May be resolved by the launch access work; verify. | Urgent |
-| TET-75 | Auth hardening: refresh tokens, password policy, email verification, emailed reset | High |
-| TET-74 | Confirm Supabase Storage in production (partly addressed in 1.6.1) | High |
-| TET-73 | Upgrade Apollo Server v4 (end of life) → v5, NestJS 11 | High |
-| TET-72 | A safe way to create Tethr-side roles on a fresh install | High |
-| TET-84 | Leave accrual engine: earned leave, carry-forward, expiry | High |
-| TET-78 | Self-healing role permissions | Medium |
-| TET-77 | Move photos and invoice logo out of the database into file storage | Medium |
-| TET-76 | Turn on payslip and invoice emails | Medium |
-| — | API error tracking, deploy webhook, retire Render | — |
+| Linear | Item | Priority | State |
+|---|---|---|---|
+| TET-298 | Fix QA-004 (stale check-in sessions) | High | Todo |
+| TET-302 | Name the launch owner and sign the role access matrix (management) | High | Todo |
+| TET-299 | API error tracking and a named alert owner | High | Todo |
+| TET-300 | Turn on production email (Resend) for invites, resets and the new-hire portal | High | Todo |
+| TET-301 | Payroll parallel run with Finance (waiting on Finance input) | High | Todo |
+| TET-278 | Payroll finalizes with zero tax when no tax slab group is active (must be fixed before TET-301) | Urgent | Backlog |
+| TET-70 | CI pipeline: type check, lint, tests and build on every PR (confirmed: none exists yet) | Urgent | Todo |
+| TET-75 | Auth hardening. Done: one-time reset, forced password change, rate limits. Left: refresh tokens, email verification, emailed reset. | High | In Progress |
+| TET-74 | Supabase Storage in production. Bucket auto-created since 1.6.1; production check left. | High | In Progress |
+| TET-73 | Upgrade Apollo Server v4 (end of life) → v5, NestJS 11 (still on v4 / NestJS 10) | High | Todo |
+| TET-72 | A safe way to create Tethr-side roles on a fresh install | High | Todo |
+| TET-84 | Leave accrual engine: earned leave, carry-forward, expiry | High | Todo |
+| TET-303 | Deploy webhook in Coolify, rehearse a rollback, retire Render | Medium | Todo |
+| TET-78 | Self-healing role permissions (a manual sync script exists) | Medium | Todo |
+| TET-77 | Move photos and invoice logo out of the database into file storage | Medium | Todo |
+| TET-76 | Turn on payslip and invoice emails | Medium | Todo |
 
 ### Next: operations features
 | Linear | Item | Priority |
 |---|---|---|
-| TET-103 / 287 | Asset management, hardware requests and their designs (in progress) | Medium |
+| TET-103 / 287 | Asset management, hardware requests and their designs (in progress; code not yet committed or deployed) | Medium |
+| TET-304 | Client workspaces go-live: logins for the 11 placed staff, holiday calendars, PKR/USD decision | Medium |
+| TET-305 | Board of Directors role and access scope | Medium |
 | TET-86 | Workspace-wide attendance roster | Medium |
 | TET-85 | Configurable approval chains; move leave onto the approval engine | Medium |
-| TET-91 | Job postings list and auto-close scheduler (list partly delivered in 1.3.0) | Medium |
-| TET-92 | Tethr raises a hiring request on behalf of a client | Medium |
+| TET-91 | Job postings auto-close scheduler (the list page shipped in 1.3.0) | Medium |
+| TET-92 | Tethr raises a hiring request on behalf of a client (direct postings since 1.3.0 cover part of it) | Medium |
 | TET-93 | Form builder screen (the backend exists) | Medium |
 | TET-94 | AI CV parsing and CV comparison | Medium |
 | TET-95 | Backfill the Notion hiring DB, then retire it | Low |
 | TET-96, 97 | Finish the interface: setup forms off the employee page, member role editor, client pages | Medium/Low |
-| — | Activity log screen; BoD role | — |
+| TET-306 | Activity log screen for audit records | Low |
+| TET-307 | UI revamp v0 → v1 (on hold until the product owner starts it) | Low |
 
 ### Later: the wider HR suite
 | Linear | Item | Priority |
@@ -226,7 +241,7 @@ Engineering hardening from the September 2026 audit has its own Linear project (
 
 | What | Tool | Location | Notes |
 |---|---|---|---|
-| **Feature roadmap and build backlog** | Linear (workspace `tethrhq`, initiative **HRMS**) | Project **HRMS Platform – Build Tracker**, P-TET-46: https://linear.app/tethrhq/project/hrms-platform-build-tracker-b1b52c5477db | Issue keys `TET-###`. Needs grooming; see the note in §6. |
+| **Feature roadmap and build backlog** | Linear (workspace `tethrhq`, initiative **HRMS**) | Project **HRMS Platform – Build Tracker**, P-TET-46: https://linear.app/tethrhq/project/hrms-platform-build-tracker-b1b52c5477db | Issue keys `TET-###`. Status **In Progress**. Groomed 7 Dec 2026, with a status update posted in the project's Updates tab. Milestones run 0–8 by roadmap phase, plus "Open decisions". |
 | **Engineering hardening backlog** | Linear | Project **HRMS Remediation & Hardening – Sept 2026 Audit**, P-TET-48: https://linear.app/tethrhq/project/hrms-remediation-and-hardening-sept-2026-audit-de5d760c351a | Phases as parent issues |
 | HRMS interface and design work | Linear | Project **HRMS → UI/UX** (P-TET-20) | Design standards that apply to every product go to **Design Systems & SOPs** (I-14 / P-TET-51) |
 | **Internal launch tracker** (management view) | Google Sheets | Spreadsheet ID `13be8qO41DC_Dyquhkfbp-j0WqDGH70zn9l2JC8QU-7s` | Tabs: Read me, Launch tracker, Daily plan, Migration checklist, Completed preparation, Activity log. This is the source of truth; local `.xlsx` copies are snapshots. |
@@ -248,7 +263,6 @@ Engineering hardening from the September 2026 audit has its own Linear project (
 
 ## 8. Known gaps in this snapshot
 
-- **Linear does not reflect November–December work.** Treat the Linear statuses as "planned", not "current".
 - The **launch tracker's latest notes are from 24 Nov**. Anything decided since then may not be in it.
 - Dates for releases 1.1.0–1.5.0 are approximate, taken from the commit order.
 - Whether Render has been retired, whether production email works, and whether the 1.6.x migrations ran in production all need confirming.
@@ -257,7 +271,7 @@ Engineering hardening from the September 2026 audit has its own Linear project (
 
 ## 9. Suggested first tasks for the AI
 
-1. **Groom Linear against this file.** Mark shipped items done (job postings, onboarding, leads, launch hardening), add QA-004 and the open launch items, and flag any stale "Todo" that is already built.
+1. **Bring the internal launch Google Sheet up to date** (latest notes are from 24 Nov). Mark item 2 for the VPS move and item 6 for versioning via the changelog, and link each open row to its Linear issue (§5a).
 2. **Write a one-page management status update** from §3–§5: shipped since launch, live vs not live, blockers, and decisions needed with an owner for each.
 3. **Turn §5d into a decision log** with an owner and a target date for each decision.
 4. **Draft the Finance request**: a plain-language list of what Finance must send to start the payroll parallel run (tracker item 40).
