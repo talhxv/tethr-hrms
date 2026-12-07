@@ -8,6 +8,7 @@ Major features and changes, newest first.
 
 | Version | Release |
 |---|---|
+| 1.6.2 | Offer fix and safer deploys |
 | 1.6.1 | Offer drafts and upload fixes |
 | 1.6.0 | Pre-hire onboarding |
 | 1.5.0 | Website leads |
@@ -26,6 +27,17 @@ Major features and changes, newest first.
 | 0.1.0 | Workspaces and clients |
 
 ---
+
+## 1.6.2: Offer fix and safer deploys
+
+### Fixed
+- **Create offer** works again. An old copy of the API, running with automatic schema changes switched on, kept removing four offer fields from the live database: employment type, equivalent monthly salary, and the part-time start and end dates. The fields were restored and are now protected (QA-007).
+- The API now refuses to start in production when `DATABASE_SYNCHRONIZE` is on, so the database structure can only change through reviewed migrations.
+- Rows in the Employees list have vertical padding, and the employee ID has its own column instead of sitting under the name.
+
+### Upgrade notes
+- Keep `DATABASE_SYNCHRONIZE` unset or `false` in production. With it on, the API now stops at startup.
+- The database view `offers_offer_columns_guard` is temporary. It stops the old copy from removing the offer fields. Drop it once that copy is confirmed gone and no new column removals have been recorded for a few days.
 
 ## 1.6.1: Offer drafts and upload fixes
 

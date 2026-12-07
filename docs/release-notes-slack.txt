@@ -1,4 +1,14 @@
-:rocket: *Tethr HRMS release notes: v1.0.0 to v1.6.0*
+:rocket: *Tethr HRMS release notes: v1.0.0 to v1.6.2*
+
+*v1.6.2 · Offer fix and safer deploys*
+• *Create offer* works again: an old copy of the app was removing offer fields from the live database; they're restored and protected
+• The app now refuses to start in production if it's set to change the database structure on its own
+• Roomier Employees list, with the employee ID in its own column
+
+*v1.6.1 · Offer drafts and upload fixes*
+• *Create offer* now prepares a Gmail draft for HR to review and send; HR then clicks *Mark sent* and the candidate's portal opens
+• CV and file uploads work again
+• Applicants from the application form no longer show as *Added by hand*
 
 *v1.6.0 · Pre-hire onboarding*
 • New hires accept their offer, fill in their details and sign their contract in their own portal

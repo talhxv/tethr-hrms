@@ -1,10 +1,16 @@
 # Tethr HRMS: AI briefing pack
 
-**As of:** Monday 7 December 2026
-**Current version in production:** 1.6.1 (released 5 December 2026)
+**As of:** Tuesday 8 December 2026 (first written 7 Dec; this file is updated as the HRMS changes)
+**Current version in production:** 1.6.2 (released 7–8 December 2026)
 **Live app:** https://app.tethrhq.com · **API:** https://api.tethrhq.com
 **Code:** https://github.com/talhxv/tethr-hrms (branch `main`)
-**Linear tracker:** groomed against the code and changelog on 7 Dec 2026, so it now matches this file
+**Trackers:** Linear, the launch Google Sheet and the QA sheet were all updated on 8 Dec 2026 to match this file
+
+### What changed since the last update (7 → 8 Dec)
+- **Production incident, fixed.** Create offer failed (QA-007). An old copy of the API was removing offer fields from the live database. The fields were restored and protected, and the API now refuses to start in production with automatic schema changes switched on. Follow-ups are in TET-310; see §2.
+- **Release 1.6.2** (TET-309): the offer fix above, the production safeguard, and a roomier Employees list.
+- **Onboarding automation is set up in production.** Each employer's workflow client key and employee ID series is filled in; until 8 Dec this was empty, so no run could have succeeded. A full end-to-end test passed 28/28 on a throwaway copy. A live run through the real n8n workflow is next. See §5c.
+- **Job applications from the website still go to Notion.** The HRMS careers feed has no live roles yet, and there is no fallback or HR alert for HRMS applications. See §5c.
 
 ---
 
@@ -48,8 +54,8 @@ There are three kinds of user experience:
 | Piece | Where | Notes |
 |---|---|---|
 | Web app | Self-hosted VPS (Hetzner, Helsinki) via Coolify, at app.tethrhq.com | Moved there on 24 Nov 2026. The old Vercel address only redirects to it. |
-| API | Same VPS, at api.tethrhq.com | Render (`tethr-api`) was the rollback. It was meant to be retired about a week after 24 Nov; confirm whether it has been. |
-| Database | Supabase Postgres (Singapore) | The Helsinki–Singapore distance adds delay. Management decided not to move the region for now. |
+| API | Same VPS, at api.tethrhq.com | Render (`tethr-api`) was the rollback. It was meant to be retired about a week after 24 Nov; confirm it is suspended (see the incident below). |
+| Database | Supabase Postgres (Singapore) | The Helsinki–Singapore distance adds delay. Management decided not to move the region for now. A temporary view, `offers_offer_columns_guard`, protects four offer columns (see below). |
 | File storage | Supabase Storage | Since 1.6.1, the API creates the storage bucket if it is missing. |
 | Error monitoring | Sentry, web app only | The **API has no error tracking yet**, and no alert owner has been named. |
 | Email | Resend, wired into the code | Whether production email delivery works is **not confirmed**: invites and password resets need the Resend key. |
@@ -60,6 +66,12 @@ Deploys are **manual** (Redeploy in Coolify). There is no auto-deploy webhook ye
 
 **Speed (measured 24 Nov):** about 0.4 s per screen, 0.76 s for login and 0.8 s to first open the members list.
 
+**Incident, 7 Dec 2026 (22:26–23:25), resolved; follow-ups in TET-310.**
+- **What happened:** Create offer failed with an "employmentBasis" error (QA-007). The database's query history (`extensions.pg_stat_statements`) showed an old copy of the API, connecting with `DATABASE_SYNCHRONIZE` on. It had made 117 attempts to alter the offers table and removed four columns 16 times. None of this came from migrations.
+- **Ruled out:** local machines, crm.tethrhq.com (a separate CRM) and hr.tethrhq.com (a Frappe app).
+- **Fixed by:** restoring the columns, adding the guard view `offers_offer_columns_guard` (Postgres then refuses to drop them), and shipping fae9117, so production refuses to start with `DATABASE_SYNCHRONIZE` on. After the redeploy there were no new attempts (checked again on 8 Dec).
+- **Still open:** find and stop the old copy (suspect: an old Coolify app or container, or the Render `tethr-api` service), then drop the guard view after a few quiet days. A 4 Dec test offer is still marked "sent" with no onboarding case and should be withdrawn.
+
 ---
 
 ## 3. What has been built and shipped
@@ -68,6 +80,7 @@ Source: `CHANGELOG.md` (versioned release notes) and the Slack-ready summary in 
 
 | Version | Date | Release | Headline |
 |---|---|---|---|
+| **1.6.2** | 7–8 Dec 2026 | Offer fix and safer deploys | Create offer works again (QA-007). Production refuses to start with automatic schema changes on. Roomier Employees list with the employee ID in its own column. |
 | **1.6.1** | 5 Dec 2026 | Offer drafts and upload fixes | "Create offer" makes a Gmail draft for HR to review; HR then clicks **Mark sent**. CV uploads no longer fail. Form applicants are labelled correctly. |
 | **1.6.0** | early Dec | Pre-hire onboarding | New-hire portal (accept offer, fill details, sign contract). Onboarding progress view on each candidate. n8n runs from the HRMS. Slack review links. Automatic employee IDs (e.g. `TE-PWR-0013`). Settings → Automations. |
 | 1.5.0 | late Nov | Website leads | Leads page for "Book a call" requests from tethrhq.com, with statuses, notes and Slack alerts. These requests used to go to Notion. |
@@ -87,7 +100,7 @@ Source: `CHANGELOG.md` (versioned release notes) and the Slack-ready summary in 
 
 > The changelog covers one maintainer's work. Finance, the hiring pipeline (ATS), the interface rebuild and the reliability work by other contributors were built earlier and are listed below from the Linear tracker.
 >
-> In Linear, each release since the launch has a Done issue: TET-291 (1.0), TET-292 (1.1), TET-293 (1.2), TET-294 (1.3–1.4), TET-295 (1.5), TET-296 (1.6.0), TET-297 (1.6.1). The onboarding intake links (0.6.0) are TET-286.
+> In Linear, each release since the launch has a Done issue: TET-291 (1.0), TET-292 (1.1), TET-293 (1.2), TET-294 (1.3–1.4), TET-295 (1.5), TET-296 (1.6.0), TET-297 (1.6.1), TET-309 (1.6.2). The onboarding intake links (0.6.0) are TET-286.
 
 ### Capability map: what exists in the product today
 
@@ -102,8 +115,8 @@ Source: `CHANGELOG.md` (versioned release notes) and the Slack-ready summary in 
 | **Payroll:** runs, pro-rata and unpaid-leave handling, Pakistan tax engine, payslips, bank advice | ✅ | ❌ Payroll stays on the old process until Finance reconciles it |
 | **Billing:** client invoices, monthly per-employee fees, PDFs, payroll-vs-invoice reconciliation, employer cost | ✅ | ❌ Not in use yet |
 | **Expenses, tax profiles, benefits enrolment** | ✅ | ❌ Not in use yet |
-| **Hiring (ATS):** hiring requests, job postings, careers-page publishing, candidate pool, applications, CVs, shortlists with client verdicts, interviews and scorecards, offers, hire into a client workspace, form builder (backend) | ✅ | ⚠️ Being adopted. Today hiring still runs mainly in Notion. |
-| **Pre-hire onboarding:** new-hire portal, offer → contract → employee, n8n documents | ✅ (1.6.x) | ⚠️ Just shipped; the automations team is testing it |
+| **Hiring (ATS):** hiring requests, job postings, careers-page publishing, candidate pool, applications, CVs, shortlists with client verdicts, interviews and scorecards, offers, hire into a client workspace, form builder (backend) | ✅ | ⚠️ Being adopted. Today hiring still runs mainly in Notion, and the HRMS careers feed has no live roles (checked 8 Dec). |
+| **Pre-hire onboarding:** new-hire portal, offer → contract → employee, n8n documents | ✅ (1.6.x) | ⚠️ Set up in production on 8 Dec, and the full flow tested 28/28 on a throwaway copy. No real hire has gone through yet; a live test is next. |
 | **Website leads** | ✅ | ✅ |
 | **Engagement:** announcements, employee feedback | ✅ | ✅ |
 | **Client portal:** people, hiring, invoices, cost breakdown | ✅ | ❌ Client access is a later, separate launch |
@@ -144,17 +157,24 @@ Source: the Launch tracker tab of the internal-launch Google Sheet (§7).
 | 22, 37 | BoD role and onboarding | Deferred | Define the role and its data scope | TET-305 |
 
 ### 5b. Bugs (QA log)
-Source: the QA Google Sheet (§7). 6 bugs logged; 5 fixed.
+Source: the QA Google Sheet (§7). 7 bugs logged; 6 fixed.
 
 | ID | Severity | Status | Bug |
 |---|---|---|---|
+| QA-007 | High | Fixed 7 Dec (fae9117; follow-ups TET-310) | Create offer failed with an "employmentBasis" error. An old copy of the API kept removing offer fields from the live database. |
 | **QA-004** | **High** | **Open** (Linear TET-298) | An employee who forgets to check out for about 6 weeks can never check out (technical error), and HR cannot close the session for them. Shorter forgotten sessions save unrealistic days (e.g. 200 hours). |
 | QA-006 | High | Fixed | App showed a "max clients reached" database error instead of loading |
 | QA-002 | Medium | Fixed | Closing settings reopened settings after "Add your first client" |
 | QA-001, 003, 005 | Low | Fixed | Profile card overflow, feedback wording, attendance decimals |
 
 ### 5c. Work in flight
-- **Pre-hire onboarding (1.6.x):** shipped in code. Still to check: the automations team has its handoff doc and the shared secret, the production migrations have run, and HR has done a first real hire end to end.
+- **Pre-hire onboarding (1.6.x)**, checked 8 Dec:
+  - **In production:** the migrations are applied, the shared secret is set, and the workflow address (n8n.tethrhq.com) is set. Until 8 Dec, 0 automation runs and 0 onboarding cases existed.
+  - **Employer mapping** was empty, which would have made every run fail. It's now filled in for Tethr, PwrTech and SynAck. Each **client key is that employer's Notion Clients page ID**, because the n8n "Switch - Client" steps match on it. Employee IDs continue from Notion: TE-TET-0008, TE-PWR-0013, TE-SYN-0006.
+  - **Before Notion is retired,** the workflow must switch to matching on the codes TET, PWR and SYN (TET-308).
+  - **End-to-end test passed 28/28** on a throwaway copy with a stand-in for n8n and Slack. It covered application, offer, Gmail draft, Mark sent, portal invite, acceptance, automatic employee ID, form, contract/NDA/salary letter, the Slack alert, signing and activation. Evidence: `docs/launch-evidence/onboarding-smoke-2026-12-08.json`.
+  - **Next: one live run** through the real n8n workflow. It will use a separate "QA Onboarding Test" client workspace with its own ID code (TE-QA-…) and PwrTech's client key, so no real employee number is used, and test email hr+onboarding-test@tethrhq.com. Tell the automations team first.
+- **Website job applications:** where an application goes depends on where the role was posted. Roles posted in Notion apply through the Tally form into Notion. Roles posted in the HRMS (with "Show on tethrhq.com" on) apply through the HRMS form into the HRMS only. On 8 Dec the HRMS feed had 0 live roles, so **all applications still go to Notion**. For HRMS applications there is **no fallback and no HR alert**: no copy elsewhere, no Slack message, and the applicant's confirmation email depends on TET-300. Suggested fixes, not yet logged: a Slack alert per new application, production email, and a backup link if submission fails.
 - **Assets module** (Linear TET-103, TET-287): in progress on a local machine. Code and 2 database migrations exist but have **not been committed, deployed or applied** to the database.
 - **Employee record form** branch (`talhxv/employee-record-form`): parked in a separate worktree.
 - **UI revamp ("v0 → v1", Linear TET-307):** motion and animation, a cleaner and more minimal interface, simpler flows. **On hold** until the product owner starts it. Direction must be shown before any build.
@@ -184,6 +204,7 @@ The original roadmap runs in dependency order: Phase 0 Platform → 1 Core HR �
 ### Near term: hardening and finishing what's live
 | Linear | Item | Priority | State |
 |---|---|---|---|
+| TET-310 | Incident follow-up: find and stop the old API copy, then drop the guard view; withdraw the 4 Dec test offer | High | Todo |
 | TET-298 | Fix QA-004 (stale check-in sessions) | High | Todo |
 | TET-302 | Name the launch owner and sign the role access matrix (management) | High | Todo |
 | TET-299 | API error tracking and a named alert owner | High | Todo |
@@ -214,6 +235,7 @@ The original roadmap runs in dependency order: Phase 0 Platform → 1 Core HR �
 | TET-93 | Form builder screen (the backend exists) | Medium |
 | TET-94 | AI CV parsing and CV comparison | Medium |
 | TET-95 | Backfill the Notion hiring DB, then retire it | Low |
+| TET-308 | Before retiring Notion: switch the onboarding workflow from Notion client IDs to the codes TET/PWR/SYN | Medium |
 | TET-96, 97 | Finish the interface: setup forms off the employee page, member role editor, client pages | Medium/Low |
 | TET-306 | Activity log screen for audit records | Low |
 | TET-307 | UI revamp v0 → v1 (on hold until the product owner starts it) | Low |
@@ -246,7 +268,7 @@ Engineering hardening from the September 2026 audit has its own Linear project (
 | **Internal launch tracker** (management view) | Google Sheets | Spreadsheet ID `13be8qO41DC_Dyquhkfbp-j0WqDGH70zn9l2JC8QU-7s` | Tabs: Read me, Launch tracker, Daily plan, Migration checklist, Completed preparation, Activity log. This is the source of truth; local `.xlsx` copies are snapshots. |
 | Internal launch roadmap | Google Docs | Doc ID `1-WkY3AKaj7UQT4rKGJ09N7K1iC4pkl95ASx_M0fRC3s` | |
 | Data migration checklist | Google Docs | Doc ID `1SiBIG7n_HRuRMNDmK6CwLNRsc0hu9t04UIH0JoDBFN0` | |
-| **QA bug tracker** (management view) | Google Sheets | Spreadsheet ID `1KlE9ETJD7d8mdyIJUh1_CL2PXOqxucI4MCEQNlo5PyE` (tabs Summary, Bug log) | Bugs get `QA-###` IDs. Also in the repo at `docs/qa/qa-bugs.json`. Shared in `#hrms-qa`. |
+| **QA bug tracker** (management view) | Google Sheets | Spreadsheet ID `1KlE9ETJD7d8mdyIJUh1_CL2PXOqxucI4MCEQNlo5PyE` (tabs Summary, Bug log) | Bugs get `QA-###` IDs. This sheet is the shared copy. The source file (`docs/qa/qa-bugs.json`, plus an Excel export) lives on the maintainer's machine and is not on GitHub. Shared in `#hrms-qa`. |
 | **Release notes** | GitHub | `CHANGELOG.md` (full) and `docs/release-notes-slack.txt` (Slack version) in the repo | Semantic versions; each release lists Added, Changed, Fixed and Upgrade notes |
 | Code and history | GitHub | https://github.com/talhxv/tethr-hrms | Work goes to `main` |
 | Staff user guide | Repo | `docs/user-guide/tethr-hrms-user-guide.pdf` | Needs new screenshots after the UI revamp |
@@ -262,15 +284,15 @@ Engineering hardening from the September 2026 audit has its own Linear project (
 
 ## 8. Known gaps in this snapshot
 
-- The **launch tracker Google Sheet was brought up to date on 7 Dec**. Each open row names its Linear issue, and the Activity log has entries for 26 Nov to 7 Dec.
+- The **launch tracker Google Sheet was brought up to date on 8 Dec**. Each open row names its Linear issue, and the Activity log has entries up to 8 Dec.
 - Dates for releases 1.1.0–1.5.0 are approximate, taken from the commit order.
-- Whether Render has been retired, whether production email works, and whether the 1.6.x migrations ran in production all need confirming.
+- The 1.6.x migrations are confirmed applied in production (8 Dec). Still to confirm: whether Render is suspended, where the old API copy behind the 7 Dec incident runs, and whether production email works.
 
 ---
 
 ## 9. Suggested first tasks for the AI
 
-1. **Keep the three trackers in step.** Linear, the launch Google Sheet and the QA sheet were all brought up to date on 7 Dec. When an item changes in one, update the others, and add a row to the sheet's Activity log.
+1. **Keep the three trackers in step.** Linear, the launch Google Sheet and the QA sheet were all brought up to date on 8 Dec. When an item changes in one, update the others, and add a row to the sheet's Activity log.
 2. **Write a one-page management status update** from §3–§5: shipped since launch, live vs not live, blockers, and decisions needed with an owner for each.
 3. **Turn §5d into a decision log** with an owner and a target date for each decision.
 4. **Draft the Finance request**: a plain-language list of what Finance must send to start the payroll parallel run (tracker item 40).

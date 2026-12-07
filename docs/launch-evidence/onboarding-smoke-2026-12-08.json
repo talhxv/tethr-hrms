@@ -1,0 +1,175 @@
+{
+  "ranAt": "2026-12-07T19:47:24.817Z",
+  "passed": 28,
+  "total": 28,
+  "results": [
+    {
+      "step": 1,
+      "name": "Throwaway API is up",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 2,
+      "name": "HR signs in; client workspace found",
+      "ok": true,
+      "detail": "employer workspace 107fee34"
+    },
+    {
+      "step": 3,
+      "name": "Settings → Automations saved and ready",
+      "ok": true,
+      "detail": "{\"enabled\":true,\"ready\":true,\"secretConfigured\":true,\"webhookUrl\":\"http://localhost:5690/webhook\"}"
+    },
+    {
+      "step": 4,
+      "name": "Job posting created and published",
+      "ok": true,
+      "detail": "/apply/eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0eXBlIjoiZm9ybS1saW5rIiwiZm9ybUlkIjoiZDJjMzk0OWEtNjA5Ny00N2M2LWE3MjgtMjBiNTBkMTYyY2Q0Iiwib3JnYW5pemF0aW9uSWQiOiJlZWEwMGJkZS01NTI2LTRiMjYtODhlNS01ZWJkMGIyOGJjOTEiLCJyZWZJZCI6IjA4YjY5NDNjLTY0MDMtNDBhMi04YTQzLTJlNWE2NzY1ZWY5MiIsImlhdCI6MTc5NjY3MjgwOSwiZXhw"
+    },
+    {
+      "step": 5,
+      "name": "Candidate applies via the HRMS form; application recorded",
+      "ok": true,
+      "detail": "7 answers, 1 file(s)"
+    },
+    {
+      "step": 6,
+      "name": "Offer created as a draft",
+      "ok": true,
+      "detail": "offer 815f16cb"
+    },
+    {
+      "step": 7,
+      "name": "Offer step sent to n8n and completed",
+      "ok": true,
+      "detail": "run succeeded"
+    },
+    {
+      "step": 8,
+      "name": "n8n received it with a valid secret and signature",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 9,
+      "name": "Payload carries the Notion-shaped fields the workflow switches on",
+      "ok": true,
+      "detail": "Client=31f36375-1b29-81b9-a61c-fc37d5f428d4 Status=Offer Letter - Review"
+    },
+    {
+      "step": 10,
+      "name": "Both monthly salaries reached n8n",
+      "ok": true,
+      "detail": "USD 1800 / PKR 504000"
+    },
+    {
+      "step": 11,
+      "name": "Gmail draft link and Drive folder saved on the case",
+      "ok": true,
+      "detail": "offerDraft"
+    },
+    {
+      "step": 12,
+      "name": "Candidate has no portal access yet (offer still a draft)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 13,
+      "name": "Mark sent → candidate portal invite prepared",
+      "ok": true,
+      "detail": "http://localhost:5291/invite/…"
+    },
+    {
+      "step": 14,
+      "name": "Invite link shows the right person and employer",
+      "ok": true,
+      "detail": "Acme Inc (demo)"
+    },
+    {
+      "step": 15,
+      "name": "Candidate sets a password and is signed in to the portal",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 16,
+      "name": "The invite link cannot be used a second time",
+      "ok": true,
+      "detail": "Your login is already set up. Sign in with your email and password."
+    },
+    {
+      "step": 17,
+      "name": "Accepting with the wrong name is refused",
+      "ok": true,
+      "detail": "Type your full name exactly as shown: Alex Morgan mxdolo."
+    },
+    {
+      "step": 18,
+      "name": "Offer accepted → employee record created",
+      "ok": true,
+      "detail": "accepted"
+    },
+    {
+      "step": 19,
+      "name": "Employee ID made automatically in the employer series (next free number, from 0013 up)",
+      "ok": true,
+      "detail": "TE-PWR-0015"
+    },
+    {
+      "step": 20,
+      "name": "Onboarding form submitted and recorded on the case",
+      "ok": true,
+      "detail": "19 answers, 0 file(s)"
+    },
+    {
+      "step": 21,
+      "name": "Candidate cannot sign before the contract exists",
+      "ok": true,
+      "detail": "Your contract is not ready yet."
+    },
+    {
+      "step": 22,
+      "name": "Contract step sent to n8n and completed",
+      "ok": true,
+      "detail": "run succeeded"
+    },
+    {
+      "step": 23,
+      "name": "Contract payload carries the employee ID and form answers",
+      "ok": true,
+      "detail": "Alt-ID=TE-PWR-0015, form keys=7"
+    },
+    {
+      "step": 24,
+      "name": "Contract, NDA and salary letter links saved",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 25,
+      "name": "Slack told HR the documents are ready (with links)",
+      "ok": true,
+      "detail": "{\"text\":\":page_facing_up: *Documents ready for review:* Alex Morgan mxdolo, Smoke Test Engineer mxdolo74 at Acme Inc (demo)\\n<https://example.test/0cdf7637/cont"
+    },
+    {
+      "step": 26,
+      "name": "Candidate signs the contract; HR activates",
+      "ok": true,
+      "detail": "active"
+    },
+    {
+      "step": 27,
+      "name": "New hire signs in as an employee and sees their record",
+      "ok": true,
+      "detail": "TE-PWR-0015"
+    },
+    {
+      "step": 28,
+      "name": "A callback with the wrong secret is refused",
+      "ok": true,
+      "detail": "HTTP 401"
+    }
+  ]
+}
