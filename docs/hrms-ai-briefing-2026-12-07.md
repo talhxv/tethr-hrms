@@ -1,0 +1,264 @@
+# Tethr HRMS: AI briefing pack
+
+**As of:** Monday 7 December 2026
+**Current version in production:** 1.6.1 (released 5 December 2026)
+**Live app:** https://app.tethrhq.com · **API:** https://api.tethrhq.com
+**Code:** https://github.com/talhxv/tethr-hrms (branch `main`)
+
+---
+
+## 0. How to use this file (read first, AI)
+
+You are being given this file as the starting context for work on the **Tethr HRMS**. Tethr's own HR software runs the company's staff and the staff it places with client companies. Treat the file as a snapshot. Each section says where its information came from, so you can check the live source before you act on it.
+
+Rules for working from this file:
+
+1. **The live trackers win over this file.** Where this file and a tracker disagree, the tracker is newer. The tracker list is in §7.
+2. **Never use real employee names** in drafts, mockups, examples or test data. Use placeholders such as Alex Morgan, Sam Lee or Jordan Park.
+3. **No personal data leaves the company systems.** That covers national ID (CNIC), salary, bank details and health details. This file contains none, and nothing you produce should either.
+4. **Write for management in plain language.** Upper management reads the trackers. Avoid code jargon in anything meant for them.
+5. **Plan before building.** For any new feature, the team expects a plan to be reviewed first. Don't treat a request for a plan as approval to build.
+
+---
+
+## 1. What the HRMS is
+
+A multi-workspace HR system that Tethr uses for:
+
+- **Tethr's own staff**, in the Tethr workspace.
+- **Staff Tethr places with clients.** Each client has its own workspace. The current clients are **PwrTech** and **SynAck**.
+
+There are three kinds of user experience:
+
+| Portal | Who uses it | What they do |
+|---|---|---|
+| **Tethr portal** | Tethr admins, HR, Finance | Run every workspace: people, leave, attendance, hiring, pay, clients, settings |
+| **Client portal** | Client admins and members | See their placed staff, raise hiring requests, see invoices and costs |
+| **Employee app** (phone-first) | Every employee | Check in and out, request leave, see payslips, holidays, news, profile, give feedback |
+
+**Roles that exist today:** Tethr admin, HR, Finance, Client admin, Client member, Employee. A **Board of Directors (BoD) role does not exist yet.** It is a known gap; see §5.
+
+**How it is built.** It is one application split into strict, separate modules, so any module can later become its own service. Each module owns its own data. Key HR facts are dated, so you can ask what was true on a given day. A login is separate from an employee record. Stack: TypeScript, NestJS, GraphQL, PostgreSQL on Supabase, React. Engineering detail is in `CLAUDE.md`, `plan.md` and `architecture.md` in the repo.
+
+---
+
+## 2. Where things run (infrastructure)
+
+| Piece | Where | Notes |
+|---|---|---|
+| Web app | Self-hosted VPS (Hetzner, Helsinki) via Coolify, at app.tethrhq.com | Moved there on 24 Nov 2026. The old Vercel address only redirects to it. |
+| API | Same VPS, at api.tethrhq.com | Render (`tethr-api`) was the rollback. It was meant to be retired about a week after 24 Nov; confirm whether it has been. |
+| Database | Supabase Postgres (Singapore) | The Helsinki–Singapore distance adds delay. Management decided not to move the region for now. |
+| File storage | Supabase Storage | Since 1.6.1, the API creates the storage bucket if it is missing. |
+| Error monitoring | Sentry, web app only | The **API has no error tracking yet**, and no alert owner has been named. |
+| Email | Resend, wired into the code | Whether production email delivery works is **not confirmed**: invites and password resets need the Resend key. |
+| Slack | Alerts for website leads, booked calls and onboarding documents | Uses one Slack webhook. |
+| Automations | n8n "Onboarding Automation" workflow | Run by a separate automations team. It makes offer letters, contracts, NDAs and salary-account letters. |
+
+Deploys are **manual** (Redeploy in Coolify). There is no auto-deploy webhook yet.
+
+**Speed (measured 24 Nov):** about 0.4 s per screen, 0.76 s for login and 0.8 s to first open the members list.
+
+---
+
+## 3. What has been built and shipped
+
+Source: `CHANGELOG.md` (versioned release notes) and the Slack-ready summary in `docs/release-notes-slack.txt`. The versions were assigned from the commit history.
+
+| Version | Date | Release | Headline |
+|---|---|---|---|
+| **1.6.1** | 5 Dec 2026 | Offer drafts and upload fixes | "Create offer" makes a Gmail draft for HR to review; HR then clicks **Mark sent**. CV uploads no longer fail. Form applicants are labelled correctly. |
+| **1.6.0** | early Dec | Pre-hire onboarding | New-hire portal (accept offer, fill details, sign contract). Onboarding progress view on each candidate. n8n runs from the HRMS. Slack review links. Automatic employee IDs (e.g. `TE-PWR-0013`). Settings → Automations. |
+| 1.5.0 | late Nov | Website leads | Leads page for "Book a call" requests from tethrhq.com, with statuses, notes and Slack alerts. These requests used to go to Notion. |
+| 1.4.0 | late Nov | Custom apply links | A job posting can point applicants to an outside form, such as a Google Form. |
+| 1.3.0 | late Nov | Job postings on tethrhq.com | Post roles from Hiring → Job postings and publish them to the careers page with one switch. |
+| 1.2.1 | 26 Nov | Stability fixes | Database connection limit fixed (QA-006). Attendance shows hours and minutes (QA-005). |
+| 1.2.0 | 24 Nov | Faster screens and a new home | Visited screens load instantly. Moved to app.tethrhq.com. Docker images for self-hosting. |
+| 1.1.1 | 23 Nov | Profile card fix | Long emails stay inside the card (QA-001). Finished probation shows "Completed". |
+| 1.1.0 | ~20–23 Nov | Check-in and attendance | Instant check-in and check-out. 20-week attendance activity grid. Timer and date fixes. |
+| **1.0.0** | **19 Nov 2026** | **Internal launch** | Password recovery, forced password change at first sign-in, live check-in card, CNIC field, Finance logins, tighter access to sensitive data, rate limiting and locked-down web access. |
+| 0.6.0 | Nov | Onboarding links and employee logins | Multi-step intake form, short share links, login creation. |
+| 0.5.0 | Oct–Nov | Employee phone app | Five-screen employee portal with a bottom bar. |
+| 0.4.0 | Oct | Attendance, reporting lines and mobile | Admin time and attendance, full-page employee record, manager picker, drag-and-drop org chart, phone layouts. |
+| 0.3.0 | Sep–Oct | Dashboards and org chart | Customisable dashboard, getting-started checklist, org chart, Ctrl/⌘K search. |
+| 0.2.0 | Sep | Employee onboarding | Three-step onboarding wizard, photos. |
+| 0.1.0 | Aug–Sep | Workspaces and clients | Client records and workspaces, a Tethr admin in each workspace, one email across several workspaces. |
+
+> The changelog covers one maintainer's work. Finance, the hiring pipeline (ATS), the interface rebuild and the reliability work by other contributors were built earlier and are listed below from the Linear tracker.
+
+### Capability map: what exists in the product today
+
+| Area | Built | Live for real use? |
+|---|---|---|
+| **Platform:** login, roles and permissions, workspaces, audit log, approval engine, notifications (email and Slack), documents and storage, background jobs, PDF rendering | ✅ | ✅ |
+| **Core HR:** employee records, organisation structure, positions, dated assignments, org chart, directory, profile, termination, private HR records, onboarding checklists | ✅ | ✅ Staff records are the working record |
+| **Leave:** leave types, balances, holiday calendars, request, approve and reject | ✅ | ✅ Tethr staff (Annual Leave, 10 days; Pakistan 2026 holidays) |
+| **Attendance:** check in and out, time entries, manual hours, timesheet approval, history grid | ✅ | ✅ Tethr staff |
+| **Employee self-service app** | ✅ | ✅ |
+| **Compensation:** pay components, salary structures, salary revisions, bonuses | ✅ | ⚠️ Built, not yet trusted by Finance |
+| **Payroll:** runs, pro-rata and unpaid-leave handling, Pakistan tax engine, payslips, bank advice | ✅ | ❌ Payroll stays on the old process until Finance reconciles it |
+| **Billing:** client invoices, monthly per-employee fees, PDFs, payroll-vs-invoice reconciliation, employer cost | ✅ | ❌ Not in use yet |
+| **Expenses, tax profiles, benefits enrolment** | ✅ | ❌ Not in use yet |
+| **Hiring (ATS):** hiring requests, job postings, careers-page publishing, candidate pool, applications, CVs, shortlists with client verdicts, interviews and scorecards, offers, hire into a client workspace, form builder (backend) | ✅ | ⚠️ Being adopted. Today hiring still runs mainly in Notion. |
+| **Pre-hire onboarding:** new-hire portal, offer → contract → employee, n8n documents | ✅ (1.6.x) | ⚠️ Just shipped; the automations team is testing it |
+| **Website leads** | ✅ | ✅ |
+| **Engagement:** announcements, employee feedback | ✅ | ✅ |
+| **Client portal:** people, hiring, invoices, cost breakdown | ✅ | ❌ Client access is a later, separate launch |
+| **Assets:** IT kits per client, hardware requests and approval | 🚧 In progress (local, not shipped) | ❌ Assets still live in Notion's Asset Tracker |
+
+---
+
+## 4. Internal launch: what happened and where it stands
+
+- **Launched 19 November 2026** for Tethr's own HR operations. A staff guide (18-page PDF, by role) was shared in the release post. Support goes through the Slack channel `#design-and-dev`.
+- **Live as the working record:** staff records, attendance (check in and out) and leave for Tethr staff.
+- **Not live yet:** pay, payslips and bonuses (until Finance signs off), assets, client access.
+- **Data imported:** 19 active staff from Notion (Tethr 6, PwrTech 9, SynAck 4). That covers core record, contact details, base salary, bank details, probation, confirmation and notice terms from contracts, addresses and CNIC. Opening 2026 leave balances came from the leave-tracker sheet. Pakistan 2026 holidays (14) were loaded for Tethr.
+- **Logins:** all Tethr staff have logins and sign in with their personal email (management decision, 18 Nov). Each founder has two accounts: an admin login on their @tethrhq.com address in the Tethr workspace, and an employee login in PwrTech, where their employee records sit. The **11 placed staff at PwrTech and SynAck have no logins yet.**
+- **Evidence gathered:** a live smoke test on 18 Nov passed 86 of 88 checks; the 2 failures were test errors, not app bugs. A role-access test of 6 roles on 17 Nov found 3 defects, all fixed. A backup was restored into a separate copy and all 99 tables matched (17 Nov).
+
+---
+
+## 5. What is open right now
+
+### 5a. Launch tracker items still not done
+Source: the Launch tracker tab of the internal-launch Google Sheet (§7).
+
+| # | Item | Status | What's needed |
+|---|---|---|---|
+| 42 | Launch owner and go/no-go | Partial | Name one launch owner |
+| 18–21, 39, 9 | Role access (super admin, admin, HR, Finance, sensitive fields) | Tested, awaiting sign-off | Launch owner, HR and Finance sign the access matrix. Decide whether client roles may see staff home address and phone. |
+| 5 | Monitoring | Partial | Name an alert owner; add API error tracking |
+| 4, 17 | Email and emailed password resets | Partial | Configure the Resend key and sender address; confirm delivery |
+| 8 | Rollback | Partial | Rehearse a deploy rollback (now on Coolify, not Render) |
+| 11 | Basic security policies | Partial | Access policy, incident path, session review |
+| 13 | Activity log screen | Partial | Decide whether to build one or export audit records on request |
+| 23–25, 40 | Payslips, salary increases, bonuses, payroll parallel run | Waiting on Finance | Finance to send: salary split, deductions, tax approach, confirmed gross pay, run rules, one October payslip to compare against |
+| 15, 16, 26, 27 | Data completeness | Partial | HR review in the app. Departments, managers and document links still missing. |
+| 30 | Leave data for client workspaces | Partial | PwrTech and SynAck need holiday calendars; 2027 calendar once announced |
+| 33, 35, 36, 41 | HR and Finance onboarding, module guides, staff comms | Unverified or awaiting review | HR and Finance review their guide sections |
+| 3 | Production environment | Gap | Formally confirm the VPS setup as production |
+| 6 | Release versioning | Unverified | Now covered by the versioned changelog. Mark it done or add git tags. |
+| 22, 37 | BoD role and onboarding | Deferred | Define the role and its data scope |
+
+### 5b. Bugs (QA log)
+Source: the QA Google Sheet (§7). 6 bugs logged; 5 fixed.
+
+| ID | Severity | Status | Bug |
+|---|---|---|---|
+| **QA-004** | **High** | **Open** | An employee who forgets to check out for about 6 weeks can never check out (technical error), and HR cannot close the session for them. Shorter forgotten sessions save unrealistic days (e.g. 200 hours). |
+| QA-006 | High | Fixed | App showed a "max clients reached" database error instead of loading |
+| QA-002 | Medium | Fixed | Closing settings reopened settings after "Add your first client" |
+| QA-001, 003, 005 | Low | Fixed | Profile card overflow, feedback wording, attendance decimals |
+
+### 5c. Work in flight
+- **Pre-hire onboarding (1.6.x):** shipped in code. Still to check: the automations team has its handoff doc and the shared secret, the production migrations have run, and HR has done a first real hire end to end.
+- **Assets module** (Linear TET-103, TET-287): in progress on a local machine. Code and 2 database migrations exist but have **not been committed, deployed or applied** to the database.
+- **Employee record form** branch (`talhxv/employee-record-form`): parked in a separate worktree.
+- **UI revamp ("v0 → v1"):** motion and animation, a cleaner and more minimal interface, simpler flows. **On hold** until the product owner starts it. Direction must be shown before any build.
+- **Hiring move from Notion:** hiring today still runs mostly in Notion (applications DB, interviews, Employees DB with Status tags and an n8n button). The plan is to run new openings fully in the HRMS. Leads and job postings have already moved.
+
+### 5d. Open decisions (owner or management)
+- Name the **launch owner** and the **monitoring alert owner**.
+- Should **client roles see staff home address and phone**?
+- **PKR vs USD** for client-placed staff salaries. Contracts pay PKR, but the import loaded USD. Finance to confirm.
+- Whether the **founders' employee records** move from PwrTech to Tethr. This affects leave and attendance.
+- Moving Tethr staff logins to **@tethrhq.com** later. There is no screen for this today; it needs a database change.
+- From the Linear backlog: **payroll build vs buy** (TET-110), **multi-country from the start or single region** (TET-111), **product name** (TET-112), **shift scheduling priority** (TET-113), **ATS fill date and LinkedIn auto-posting** (TET-114).
+
+---
+
+## 6. What is going to be built (roadmap)
+
+The original roadmap runs in dependency order: Phase 0 Platform → 1 Core HR → 2 Time off and attendance → 3 Pay → 4 Lifecycle and talent → 5 Services and insight. Phases 0–3 are built, and most of the Phase 4 hiring pipeline is built. Below is everything not yet done, from the Linear **HRMS Platform – Build Tracker** (§7).
+
+**Note:** Linear was last groomed in mid-September to early November 2026. Items shipped since then (job postings, onboarding, leads, launch hardening) are not reflected there. Some "Todo" items below may now be partly or fully done. Check them against the code and changelog before planning.
+
+### Near term: hardening and finishing what's live
+| Linear | Item | Priority |
+|---|---|---|
+| — | Fix QA-004 (stale check-in sessions) | High |
+| TET-70 | CI pipeline: type check, lint, tests and build on every PR | Urgent |
+| TET-69 | Guard the remaining unprotected API operations (education, work history, clients). May be resolved by the launch access work; verify. | Urgent |
+| TET-75 | Auth hardening: refresh tokens, password policy, email verification, emailed reset | High |
+| TET-74 | Confirm Supabase Storage in production (partly addressed in 1.6.1) | High |
+| TET-73 | Upgrade Apollo Server v4 (end of life) → v5, NestJS 11 | High |
+| TET-72 | A safe way to create Tethr-side roles on a fresh install | High |
+| TET-84 | Leave accrual engine: earned leave, carry-forward, expiry | High |
+| TET-78 | Self-healing role permissions | Medium |
+| TET-77 | Move photos and invoice logo out of the database into file storage | Medium |
+| TET-76 | Turn on payslip and invoice emails | Medium |
+| — | API error tracking, deploy webhook, retire Render | — |
+
+### Next: operations features
+| Linear | Item | Priority |
+|---|---|---|
+| TET-103 / 287 | Asset management, hardware requests and their designs (in progress) | Medium |
+| TET-86 | Workspace-wide attendance roster | Medium |
+| TET-85 | Configurable approval chains; move leave onto the approval engine | Medium |
+| TET-91 | Job postings list and auto-close scheduler (list partly delivered in 1.3.0) | Medium |
+| TET-92 | Tethr raises a hiring request on behalf of a client | Medium |
+| TET-93 | Form builder screen (the backend exists) | Medium |
+| TET-94 | AI CV parsing and CV comparison | Medium |
+| TET-95 | Backfill the Notion hiring DB, then retire it | Low |
+| TET-96, 97 | Finish the interface: setup forms off the employee page, member role editor, client pages | Medium/Low |
+| — | Activity log screen; BoD role | — |
+
+### Later: the wider HR suite
+| Linear | Item | Priority |
+|---|---|---|
+| TET-98 | Reporting, dashboards and people analytics | High |
+| TET-99 | Offboarding: clearance checklist, exit interview, asset returns | Medium |
+| TET-100 | Promotions and transfers as proper flows | Medium |
+| TET-101 | Performance: goals and OKRs, review cycles, appraisals | Medium |
+| TET-104 | Compliance and statutory reporting (tax filings, EOBI, certificates) | Medium |
+| TET-82, 81 | Encrypt sensitive fields, right to erasure; data scopes and custom roles | Medium |
+| TET-88, 90 | Finance: ledger and accounting export; finance polish | Medium/Low |
+| TET-83 | MFA and single sign-on | Low |
+| TET-87, 89 | Shift and roster scheduling, overtime; loans and advances | Low |
+| TET-102, 105–109 | Learning and succession, HR helpdesk, engagement surveys and eNPS, integration hub, cross-module search, travel and safety | Low |
+
+Engineering hardening from the September 2026 audit has its own Linear project (see §7).
+
+---
+
+## 7. Where everything is tracked (connect these tools)
+
+| What | Tool | Location | Notes |
+|---|---|---|---|
+| **Feature roadmap and build backlog** | Linear (workspace `tethrhq`, initiative **HRMS**) | Project **HRMS Platform – Build Tracker**, P-TET-46: https://linear.app/tethrhq/project/hrms-platform-build-tracker-b1b52c5477db | Issue keys `TET-###`. Needs grooming; see the note in §6. |
+| **Engineering hardening backlog** | Linear | Project **HRMS Remediation & Hardening – Sept 2026 Audit**, P-TET-48: https://linear.app/tethrhq/project/hrms-remediation-and-hardening-sept-2026-audit-de5d760c351a | Phases as parent issues |
+| HRMS interface and design work | Linear | Project **HRMS → UI/UX** (P-TET-20) | Design standards that apply to every product go to **Design Systems & SOPs** (I-14 / P-TET-51) |
+| **Internal launch tracker** (management view) | Google Sheets | Spreadsheet ID `13be8qO41DC_Dyquhkfbp-j0WqDGH70zn9l2JC8QU-7s` | Tabs: Read me, Launch tracker, Daily plan, Migration checklist, Completed preparation, Activity log. This is the source of truth; local `.xlsx` copies are snapshots. |
+| Internal launch roadmap | Google Docs | Doc ID `1-WkY3AKaj7UQT4rKGJ09N7K1iC4pkl95ASx_M0fRC3s` | |
+| Data migration checklist | Google Docs | Doc ID `1SiBIG7n_HRuRMNDmK6CwLNRsc0hu9t04UIH0JoDBFN0` | |
+| **QA bug tracker** (management view) | Google Sheets | Spreadsheet ID `1KlE9ETJD7d8mdyIJUh1_CL2PXOqxucI4MCEQNlo5PyE` (tabs Summary, Bug log) | Bugs get `QA-###` IDs. Also in the repo at `docs/qa/qa-bugs.json`. Shared in `#hrms-qa`. |
+| **Release notes** | GitHub | `CHANGELOG.md` (full) and `docs/release-notes-slack.txt` (Slack version) in the repo | Semantic versions; each release lists Added, Changed, Fixed and Upgrade notes |
+| Code and history | GitHub | https://github.com/talhxv/tethr-hrms | Work goes to `main` |
+| Staff user guide | Repo | `docs/user-guide/tethr-hrms-user-guide.pdf` | Needs new screenshots after the UI revamp |
+| Team feedback and requests | Slack | `#design-and-dev` (support and design feedback), `#hrms-qa` (bugs) | |
+| Hiring, assets and policies (legacy) | Notion ("Tethr" workspace) | Employees DB, website applications, interviews, Asset Tracker, Policies page | Gradually moving into the HRMS |
+| Leave balances (legacy) | Google Sheets | "Leave Tracker Calendar", tab LEAVE TRACKER 2026 | Imported once at launch; the HRMS is now the record |
+| Onboarding documents | n8n | "Onboarding Automation" workflow | Owned by the automations team |
+| Earlier board (legacy) | Jira | Project `KAN` | Used in early September; superseded by Linear |
+
+**Engineering docs in the repo:** `CLAUDE.md` (orientation), `context.md`, `architecture.md`, `plan.md` (modules and roadmap), `design.md` (visual language), `docs/finance-plan.md`, `docs/recruitment-ats-plan.md`, `docs/assets-plan.md`, `docs/internal-launch-plan-2026-11-19.md`, `docs/backup-and-rollback.md`, `docs/STATUS.md` (detailed log, last fully updated in September).
+
+---
+
+## 8. Known gaps in this snapshot
+
+- **Linear does not reflect November–December work.** Treat the Linear statuses as "planned", not "current".
+- The **launch tracker's latest notes are from 24 Nov**. Anything decided since then may not be in it.
+- Dates for releases 1.1.0–1.5.0 are approximate, taken from the commit order.
+- Whether Render has been retired, whether production email works, and whether the 1.6.x migrations ran in production all need confirming.
+
+---
+
+## 9. Suggested first tasks for the AI
+
+1. **Groom Linear against this file.** Mark shipped items done (job postings, onboarding, leads, launch hardening), add QA-004 and the open launch items, and flag any stale "Todo" that is already built.
+2. **Write a one-page management status update** from §3–§5: shipped since launch, live vs not live, blockers, and decisions needed with an owner for each.
+3. **Turn §5d into a decision log** with an owner and a target date for each decision.
+4. **Draft the Finance request**: a plain-language list of what Finance must send to start the payroll parallel run (tracker item 40).
+5. **Propose a sequenced plan for December–January**: fix QA-004 → finish assets → client-workspace calendars and logins → payroll parallel run → reporting. Send it as a plan for review, not as a build.
