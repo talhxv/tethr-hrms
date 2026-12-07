@@ -2331,7 +2331,7 @@ button,
 .data-table tbody tr,
 .employee-table tbody tr {
   content-visibility: auto;
-  contain-intrinsic-size: auto 32px;
+  contain-intrinsic-size: auto 44px;
 }
 
 .employee-table th,
@@ -2339,7 +2339,9 @@ button,
 .data-table th,
 .data-table td {
   height: var(--hrms-layout-table-row-height);
-  padding: 0 var(--hrms-layout-table-horizontal-cell-padding);
+  /* Vertical padding gives every row room to breathe; the height above is
+     only a floor, so two-line cells grow the row instead of being clamped. */
+  padding: var(--hrms-space-2) var(--hrms-layout-table-horizontal-cell-padding);
   border-bottom: 1px solid var(--hrms-color-border-light);
   border-right: 1px solid var(--hrms-color-border-light);
   text-align: left;
@@ -2473,6 +2475,14 @@ button,
 .employee-primary {
   color: var(--hrms-color-text-primary);
   font-weight: var(--hrms-font-weight-medium);
+}
+
+/* Identifiers (employee number etc.): quieter than the name beside them, and
+   tabular so a column of them lines up. */
+.cell-id {
+  color: var(--hrms-color-text-tertiary);
+  font-size: var(--hrms-font-size-xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .employee-secondary {

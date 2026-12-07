@@ -466,7 +466,7 @@ export const EmployeesListPage = () => {
     {
       key: 'employee',
       header: 'Employee',
-      width: '22%',
+      width: '20%',
       hideable: false,
       sortValue: (employee) => fullName(employee),
       render: (employee) => (
@@ -480,36 +480,44 @@ export const EmployeesListPage = () => {
             <Link className="employee-primary employee-name-link" to={`/employees/${employee.id}`}>
               {fullName(employee)}
             </Link>
-            <div className="employee-secondary">{employee.employeeNumber}</div>
           </div>
         </div>
       ),
     },
     {
+      // Its own column rather than a second line under the name, so each row
+      // stays a single, comfortable line.
+      key: 'employeeNumber',
+      header: 'Employee ID',
+      width: '10%',
+      sortValue: (employee) => employee.employeeNumber,
+      render: (employee) => <span className="truncate cell-id">{employee.employeeNumber}</span>,
+    },
+    {
       key: 'workEmail',
       header: 'Work email',
-      width: '22%',
+      width: '20%',
       sortValue: (employee) => employee.workEmail ?? '',
       render: (employee) => <span className="truncate">{employee.workEmail ?? '—'}</span>,
     },
     {
       key: 'role',
       header: 'Role',
-      width: '18%',
+      width: '16%',
       sortValue: (employee) => employee.roleTitle ?? '',
       render: (employee) => <span className="truncate">{employee.roleTitle ?? '—'}</span>,
     },
     {
       key: 'hireDate',
       header: 'Hire date',
-      width: '14%',
+      width: '12%',
       sortValue: (employee) => employee.hireDate,
       render: (employee) => <span className="truncate">{formatDate(employee.hireDate)}</span>,
     },
     {
       key: 'status',
       header: 'Status',
-      width: '12%',
+      width: '11%',
       hideable: false,
       sortValue: (employee) => employee.employmentStatus,
       render: (employee) => (
@@ -522,7 +530,7 @@ export const EmployeesListPage = () => {
     {
       key: 'workerType',
       header: 'Worker type',
-      width: '12%',
+      width: '11%',
       sortValue: (employee) => employee.workerType,
       render: (employee) => workerTypeLabels[employee.workerType],
     },
