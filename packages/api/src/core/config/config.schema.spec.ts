@@ -51,6 +51,32 @@ describe('loadConfig', () => {
     expect(loadConfig(validEnv as NodeJS.ProcessEnv).CORS_ORIGINS).toBeUndefined();
   });
 
+  it('refuses to boot production with DATABASE_SYNCHRONIZE enabled', () => {
+    const production = {
+      ...validEnv,
+      NODE_ENV: 'production',
+      CORS_ORIGINS: 'https://hrms.example.com',
+      STORAGE_DRIVER: 'supabase',
+      SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'key',
+      DATABASE_SYNCHRONIZE: 'true',
+    };
+    expect(() => loadConfig(production as NodeJS.ProcessEnv)).toThrow(/DATABASE_SYNCHRONIZE/);
+  });
+
+  it('allows production with DATABASE_SYNCHRONIZE off', () => {
+    const production = {
+      ...validEnv,
+      NODE_ENV: 'production',
+      CORS_ORIGINS: 'https://hrms.example.com',
+      STORAGE_DRIVER: 'supabase',
+      SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'key',
+      DATABASE_SYNCHRONIZE: 'false',
+    };
+    expect(loadConfig(production as NodeJS.ProcessEnv).DATABASE_SYNCHRONIZE).toBe(false);
+  });
+
   it('rejects a too-short JWT secret', () => {
     expect(() => loadConfig({ ...validEnv, JWT_SECRET: 'short' } as NodeJS.ProcessEnv)).toThrow(
       /JWT_SECRET/,

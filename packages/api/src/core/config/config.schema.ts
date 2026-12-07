@@ -166,9 +166,27 @@ const requireProductionCors = (
   }
 };
 
+// Schema changes in production go through reviewed migrations. Leaving
+// synchronize on once let a stale deployment drop columns the live database
+// needed, so production now refuses to boot with it enabled.
+const requireProductionSchemaSafety = (
+  config: z.infer<typeof configObjectSchema>,
+  context: z.RefinementCtx,
+) => {
+  if (config.NODE_ENV === 'production' && config.DATABASE_SYNCHRONIZE) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['DATABASE_SYNCHRONIZE'],
+      message:
+        'DATABASE_SYNCHRONIZE must be off in production; schema changes go through migrations',
+    });
+  }
+};
+
 const configSchema = configObjectSchema.superRefine((config, context) => {
   requireSupabaseStorage(config, context);
   requireProductionCors(config, context);
+  requireProductionSchemaSafety(config, context);
 });
 
 export type AppConfig = z.infer<typeof configObjectSchema>;
