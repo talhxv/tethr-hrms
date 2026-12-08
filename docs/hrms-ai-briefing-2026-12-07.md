@@ -1,12 +1,18 @@
 # Tethr HRMS: AI briefing pack
 
-**As of:** Tuesday 8 December 2026 (first written 7 Dec; this file is updated as the HRMS changes)
-**Current version in production:** 1.6.2 (released 7–8 December 2026)
+**As of:** Wednesday 9 December 2026 (first written 7 Dec; this file is updated as the HRMS changes)
+**Current version in production:** 1.6.2 (released 7–8 December 2026). No code has changed since.
 **Live app:** https://app.tethrhq.com · **API:** https://api.tethrhq.com
 **Code:** https://github.com/talhxv/tethr-hrms (branch `main`)
-**Trackers:** Linear, the launch Google Sheet and the QA sheet were all updated on 8 Dec 2026 to match this file
+**Trackers:** Linear, the launch Google Sheet and the QA sheet were all updated on 9 Dec 2026 to match this file
 
-### What changed since the last update (7 → 8 Dec)
+### What changed since the last update (8 → 9 Dec)
+- **First live onboarding run through the real n8n workflow** (TET-312). The offer step, the n8n callback with the Gmail draft and letter, Mark sent, the candidate's acceptance in the portal, the automatic employee record (TE-TET-0008) and the onboarding form all worked. The contract step got no reply from n8n yet; the automations team is finishing that branch. See §5c.
+- **A local API on production was found and stopped.** An old copy of the API on the maintainer's laptop was connected to the production database. It picked up background events and dropped an onboarding request. It's the leading suspect for the 7 Dec incident (TET-310). See §2.
+- **Test hiring data cleared.** At HR's request, the 3 test candidates and their applications, offers and onboarding records were removed after a backup.
+- **New bug QA-008** (TET-311, High, open): closing an onboarding leaves its offer active, so a new offer can't be made for that candidate.
+
+### Earlier: 7 → 8 Dec
 - **Production incident, fixed.** Create offer failed (QA-007). An old copy of the API was removing offer fields from the live database. The fields were restored and protected, and the API now refuses to start in production with automatic schema changes switched on. Follow-ups are in TET-310; see §2.
 - **Release 1.6.2** (TET-309): the offer fix above, the production safeguard, and a roomier Employees list.
 - **Onboarding automation is set up in production.** Each employer's workflow client key and employee ID series is filled in; until 8 Dec this was empty, so no run could have succeeded. A full end-to-end test passed 28/28 on a throwaway copy. A live run through the real n8n workflow is next. See §5c.
@@ -68,9 +74,11 @@ Deploys are **manual** (Redeploy in Coolify). There is no auto-deploy webhook ye
 
 **Incident, 7 Dec 2026 (22:26–23:25), resolved; follow-ups in TET-310.**
 - **What happened:** Create offer failed with an "employmentBasis" error (QA-007). The database's query history (`extensions.pg_stat_statements`) showed an old copy of the API, connecting with `DATABASE_SYNCHRONIZE` on. It had made 117 attempts to alter the offers table and removed four columns 16 times. None of this came from migrations.
-- **Ruled out:** local machines, crm.tethrhq.com (a separate CRM) and hr.tethrhq.com (a Frappe app).
-- **Fixed by:** restoring the columns, adding the guard view `offers_offer_columns_guard` (Postgres then refuses to drop them), and shipping fae9117, so production refuses to start with `DATABASE_SYNCHRONIZE` on. After the redeploy there were no new attempts (checked again on 8 Dec).
-- **Still open:** find and stop the old copy (suspect: an old Coolify app or container, or the Render `tethr-api` service), then drop the guard view after a few quiet days. A 4 Dec test offer is still marked "sent" with no onboarding case and should be withdrawn.
+- **Ruled out:** crm.tethrhq.com (a separate CRM) and hr.tethrhq.com (a Frappe app). Local machines were first ruled out, but see the 8 Dec finding below.
+- **Fixed by:** restoring the columns, adding the guard view `offers_offer_columns_guard` (Postgres then refuses to drop them), and shipping fae9117, so production refuses to start with `DATABASE_SYNCHRONIZE` on. After the redeploy there were no new attempts. Checked again at 00:52 on 9 Dec: each offer column still shows 117 add attempts and 4 removals, all from before 7 Dec 23:25.
+- **8 Dec finding:** an API copy was running on the maintainer's laptop. It was started at 00:42 on 8 Dec from a local AI coding session, and its local `.env` pointed at the production database. Its code predates 1.6.0, so it has no offer fields and no onboarding module. It picked up production's background events every 5 seconds and marked onboarding requests as done without sending them, so an offer made at 21:27 never reached n8n. It was stopped at 21:33. It is the **strongest suspect** for the incident, but that isn't proven: we can't confirm that a copy running earlier had automatic schema changes switched on.
+- **Rule from now on:** never run a local API against the production database. Point local `.env` files at a local database.
+- **Still open (TET-310):** confirm the Render `tethr-api` service is suspended and that there's no duplicate API app in Coolify. Drop the guard view after a few quiet days, around 11 Dec at the earliest. The 4 Dec test offer was removed with the test data on 8 Dec.
 
 ---
 
@@ -157,10 +165,11 @@ Source: the Launch tracker tab of the internal-launch Google Sheet (§7).
 | 22, 37 | BoD role and onboarding | Deferred | Define the role and its data scope | TET-305 |
 
 ### 5b. Bugs (QA log)
-Source: the QA Google Sheet (§7). 7 bugs logged; 6 fixed.
+Source: the QA Google Sheet (§7). 8 bugs logged; 6 fixed, 2 open.
 
 | ID | Severity | Status | Bug |
 |---|---|---|---|
+| **QA-008** | **High** | **Open** (Linear TET-311) | After HR closes a candidate's onboarding, a new offer can't be made for that candidate ("offer active for this application"). Closing doesn't withdraw the offer. |
 | QA-007 | High | Fixed 7 Dec (fae9117; follow-ups TET-310) | Create offer failed with an "employmentBasis" error. An old copy of the API kept removing offer fields from the live database. |
 | **QA-004** | **High** | **Open** (Linear TET-298) | An employee who forgets to check out for about 6 weeks can never check out (technical error), and HR cannot close the session for them. Shorter forgotten sessions save unrealistic days (e.g. 200 hours). |
 | QA-006 | High | Fixed | App showed a "max clients reached" database error instead of loading |
@@ -173,7 +182,15 @@ Source: the QA Google Sheet (§7). 7 bugs logged; 6 fixed.
   - **Employer mapping** was empty, which would have made every run fail. It's now filled in for Tethr, PwrTech and SynAck. Each **client key is that employer's Notion Clients page ID**, because the n8n "Switch - Client" steps match on it. Employee IDs continue from Notion: TE-TET-0008, TE-PWR-0013, TE-SYN-0006.
   - **Before Notion is retired,** the workflow must switch to matching on the codes TET, PWR and SYN (TET-308).
   - **End-to-end test passed 28/28** on a throwaway copy with a stand-in for n8n and Slack. It covered application, offer, Gmail draft, Mark sent, portal invite, acceptance, automatic employee ID, form, contract/NDA/salary letter, the Slack alert, signing and activation. Evidence: `docs/launch-evidence/onboarding-smoke-2026-12-08.json`.
-  - **Next: one live run** through the real n8n workflow. It will use a separate "QA Onboarding Test" client workspace with its own ID code (TE-QA-…) and PwrTech's client key, so no real employee number is used, and test email hr+onboarding-test@tethrhq.com. Tell the automations team first.
+  - **First live run, 8 Dec (TET-312).** It ran in the Tethr workspace with a test candidate, not in a separate QA workspace.
+    - **Working:** offer sent to n8n (21:53); the n8n callback attached the Gmail draft and offer letter (22:08); Mark sent (22:31); the candidate accepted in the portal and the employee record was created as **TE-TET-0008** (22:35); onboarding form submitted (22:40).
+    - **Waiting:** the contract step went to n8n at 22:44 with no reply within 30 minutes. The automations team is finishing that branch. Signing and activation come after it.
+    - **Clean-up:** the test hire used the real number TE-TET-0008, so the next real Tethr hire gets TE-TET-0009. Decide whether to deactivate the test hire and reset the number, and delete the test Gmail draft and Drive folder.
+  - **Callback contract** for the automations team:
+    - Request: `POST https://api.tethrhq.com/automations/onboarding/callback`
+    - Header: `Authorization`, the exact `Bearer …` value the HRMS sent on its webhook. Any other value is refused with 401.
+    - Body: `runId` (required), plus `status`, `documentUrl`, `gmailDraftUrl`, `ndaUrl`, `salaryLetterUrl` and `folderUrl`.
+    - A run with no callback within 30 minutes is marked failed, and a late callback is ignored. HR then runs the step again.
 - **Website job applications:** where an application goes depends on where the role was posted. Roles posted in Notion apply through the Tally form into Notion. Roles posted in the HRMS (with "Show on tethrhq.com" on) apply through the HRMS form into the HRMS only. On 8 Dec the HRMS feed had 0 live roles, so **all applications still go to Notion**. For HRMS applications there is **no fallback and no HR alert**: no copy elsewhere, no Slack message, and the applicant's confirmation email depends on TET-300. Suggested fixes, not yet logged: a Slack alert per new application, production email, and a backup link if submission fails.
 - **Assets module** (Linear TET-103, TET-287): in progress on a local machine. Code and 2 database migrations exist but have **not been committed, deployed or applied** to the database.
 - **Employee record form** branch (`talhxv/employee-record-form`): parked in a separate worktree.
@@ -204,7 +221,9 @@ The original roadmap runs in dependency order: Phase 0 Platform → 1 Core HR �
 ### Near term: hardening and finishing what's live
 | Linear | Item | Priority | State |
 |---|---|---|---|
-| TET-310 | Incident follow-up: find and stop the old API copy, then drop the guard view; withdraw the 4 Dec test offer | High | Todo |
+| TET-312 | Finish the live onboarding test (contract step, signing, activation) and clean up the test hire | High | In Progress |
+| TET-311 | Fix QA-008 (closing an onboarding leaves its offer active) | High | Todo |
+| TET-310 | Incident follow-up: a local API on production was found and stopped on 8 Dec; confirm Render and Coolify are clean, then drop the guard view | High | Todo |
 | TET-298 | Fix QA-004 (stale check-in sessions) | High | Todo |
 | TET-302 | Name the launch owner and sign the role access matrix (management) | High | Todo |
 | TET-299 | API error tracking and a named alert owner | High | Todo |
@@ -284,7 +303,7 @@ Engineering hardening from the September 2026 audit has its own Linear project (
 
 ## 8. Known gaps in this snapshot
 
-- The **launch tracker Google Sheet was brought up to date on 8 Dec**. Each open row names its Linear issue, and the Activity log has entries up to 8 Dec.
+- The **launch tracker Google Sheet was brought up to date on 9 Dec**. Each open row names its Linear issue, and the Activity log has entries up to the live onboarding run on 8 Dec.
 - Dates for releases 1.1.0–1.5.0 are approximate, taken from the commit order.
 - The 1.6.x migrations are confirmed applied in production (8 Dec). Still to confirm: whether Render is suspended, where the old API copy behind the 7 Dec incident runs, and whether production email works.
 
@@ -292,7 +311,7 @@ Engineering hardening from the September 2026 audit has its own Linear project (
 
 ## 9. Suggested first tasks for the AI
 
-1. **Keep the three trackers in step.** Linear, the launch Google Sheet and the QA sheet were all brought up to date on 8 Dec. When an item changes in one, update the others, and add a row to the sheet's Activity log.
+1. **Keep the three trackers in step.** Linear, the launch Google Sheet and the QA sheet were all brought up to date on 9 Dec. When an item changes in one, update the others, and add a row to the sheet's Activity log.
 2. **Write a one-page management status update** from §3–§5: shipped since launch, live vs not live, blockers, and decisions needed with an owner for each.
 3. **Turn §5d into a decision log** with an owner and a target date for each decision.
 4. **Draft the Finance request**: a plain-language list of what Finance must send to start the payroll parallel run (tracker item 40).

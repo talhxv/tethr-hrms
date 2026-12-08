@@ -28,6 +28,18 @@ Major features and changes, newest first.
 
 ---
 
+## Unreleased
+
+No code changes since 1.6.2. This section records what was found in production on 8 Dec 2026.
+
+### Known issues
+- Closing a candidate's onboarding does not withdraw the offer behind it. A new offer for the same application is then refused with "offer active for this application", and nothing in the app clears it (QA-008, Linear TET-311).
+
+### Operations notes
+- The onboarding workflow has run live through n8n. On 8 Dec the offer step, Mark sent, the candidate's acceptance, the automatic employee record and the onboarding form all worked. The contract step is waiting on the automations team (Linear TET-312).
+- The workflow's callback must send `Authorization: Bearer <ONBOARDING_AUTOMATION_SECRET>`, the same value the HRMS sends on its webhook. Any other value is refused with 401. A run that gets no callback within 30 minutes is marked failed, and a later callback for it is ignored.
+- Never run a local API against the production database. On 8 Dec a local copy running older code picked up production's background events and dropped an onboarding request. It is also the leading suspect for the 1.6.2 incident (Linear TET-310).
+
 ## 1.6.2: Offer fix and safer deploys
 
 ### Fixed
