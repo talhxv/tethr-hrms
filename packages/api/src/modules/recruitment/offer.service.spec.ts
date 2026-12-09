@@ -32,7 +32,7 @@ const buildService = (
     id: OFFER_ID,
     organizationId: TETHR,
     applicationId: 'application-1',
-    baseSalary: '100000.00',
+    baseSalary: '2500.00',
     salaryCurrency: 'USD',
     startDate: '2026-10-01',
     probationDays: 90,
@@ -330,7 +330,7 @@ describe('OfferService', () => {
         payload: expect.objectContaining({
           offerId: OFFER_ID,
           employeeId: 'employee-1',
-          annualAmount: 100000,
+          annualAmount: 30000,
           currency: 'USD',
           effectiveDate: '2026-10-01',
           acceptedByUserId: USER,

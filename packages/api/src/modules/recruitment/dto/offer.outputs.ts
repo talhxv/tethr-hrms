@@ -23,7 +23,7 @@ export class OfferView {
   @Field()
   jobPostingTitle!: string;
 
-  @Field(() => Float)
+  @Field(() => Float, { description: 'Monthly base salary, in salaryCurrency.' })
   baseSalary!: number;
 
   @Field()

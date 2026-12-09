@@ -528,7 +528,8 @@ export class OnboardingAutomationService {
 }
 
 // Where a step's documents land on the case. The contract step files the
-// contract (documentUrl), the NDA and the salary letter in one go.
+// contract (documentUrl) and the salary letter in one go (and an NDA link, if
+// a workflow ever sends one; none is in use).
 export const applyDocuments = (
   onboarding: OnboardingCase,
   step: OnboardingAutomationStep,
@@ -539,7 +540,11 @@ export const applyDocuments = (
 ): void => {
   if (callback.documentUrl) {
     if (step === 'offer') onboarding.offerLetterUrl = callback.documentUrl;
-    if (step === 'contract') onboarding.contractUrl = callback.documentUrl;
+    if (step === 'contract') {
+      onboarding.contractUrl = callback.documentUrl;
+      // New documents go to HR for review first; they are sent again by hand.
+      onboarding.contractSentAt = null;
+    }
   }
   if (step === 'offer' && callback.gmailDraftUrl) {
     onboarding.offerDraftUrl = callback.gmailDraftUrl;

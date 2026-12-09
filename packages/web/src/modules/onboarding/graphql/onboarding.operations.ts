@@ -6,7 +6,6 @@ const PRE_HIRE_FIELDS = `
   candidateName
   employerName
   jobTitle
-  annualSalary
   monthlySalary
   salaryCurrency
   startDate
@@ -15,6 +14,7 @@ const PRE_HIRE_FIELDS = `
   respondedAt
   hasEmployeeRecord
   formSubmittedAt
+  contractSentAt
   contractSignedAt
   activatedAt
   offerValidUntil
@@ -23,7 +23,6 @@ const PRE_HIRE_FIELDS = `
   partTimeEndDate
   offerLetterUrl
   contractUrl
-  ndaUrl
 `;
 
 // ---- The pre-hire portal ----
@@ -99,6 +98,26 @@ export const ONBOARDING_FOR_OFFER_QUERY = gql`
         completedAt
       }
     }
+  }
+`;
+
+export const CONTRACTS_TO_SEND_QUERY = gql`
+  query ContractsToSend {
+    contractsToSend {
+      offerId
+      candidateId
+      candidateName
+      personalEmail
+      jobTitle
+      employerName
+      contractUrl
+    }
+  }
+`;
+
+export const MARK_ONBOARDING_CONTRACT_SENT_MUTATION = gql`
+  mutation MarkOnboardingContractSent($offerId: ID!) {
+    markOnboardingContractSent(offerId: $offerId)
   }
 `;
 

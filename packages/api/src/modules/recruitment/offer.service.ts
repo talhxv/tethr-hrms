@@ -329,7 +329,8 @@ export class OfferService {
               offerId: offer.id,
               applicationId: toId<ApplicationId>(application.id),
               employeeId: toId<EmployeeId>(hired.id),
-              annualAmount: Number(offer.baseSalary),
+              // The offer is monthly; the salary record is annual.
+              annualAmount: Math.round(Number(offer.baseSalary) * 12 * 100) / 100,
               currency: offer.salaryCurrency,
               effectiveDate: offer.startDate,
               acceptedByUserId: hiredByUserId,

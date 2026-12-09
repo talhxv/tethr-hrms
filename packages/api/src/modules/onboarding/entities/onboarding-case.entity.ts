@@ -52,8 +52,9 @@ export class OnboardingCase extends TenantScopedEntity {
   @Column({ type: 'varchar', length: 200 })
   employerName!: string;
 
+  // The monthly base salary in salaryCurrency, as offered.
   @Column({ type: 'numeric', precision: 14, scale: 2 })
-  annualSalary!: string;
+  monthlySalary!: string;
 
   @Column({ type: 'varchar', length: 3 })
   salaryCurrency!: string;
@@ -127,6 +128,11 @@ export class OnboardingCase extends TenantScopedEntity {
 
   @Column({ type: 'timestamptz', nullable: true })
   formLinkExpiresAt!: Date | null;
+
+  // When HR emailed the contract after reviewing it. Until then the candidate
+  // cannot see or sign it; new documents clear it, so they are sent again.
+  @Column({ type: 'timestamptz', nullable: true })
+  contractSentAt!: Date | null;
 
   @Column({ type: 'timestamptz', nullable: true })
   contractSignedAt!: Date | null;

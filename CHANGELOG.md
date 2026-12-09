@@ -30,7 +30,21 @@ Major features and changes, newest first.
 
 ## Unreleased
 
-No code changes since 1.6.2. This section records what was found in production on 8 Dec 2026.
+### Added
+- The contract and salary account letter are made automatically as soon as a new hire sends their onboarding details. If something stops them, the reason shows on the candidate's onboarding with a **Try again** button.
+- HR reviews the contract before the candidate sees it. The onboarding card says who to email it to, with a **Write the email** button that opens Gmail. **Mark contract sent** then lets the candidate sign it in their portal.
+- The Candidates page lists every hire whose contract is waiting to be reviewed and sent.
+
+### Changed
+- Offers are made as a **monthly** salary. The currency is chosen from a list (USD or PKR), with the same salary in the other currency in one small box, because the letters print both. Payroll's yearly figure is the monthly salary × 12.
+- A clearer offer form: engagement is a three-way switch, probation and notice sit on one line until changed, and missing fields are outlined.
+- The NDA is gone from the onboarding flow, Slack and the candidate portal, since no NDA is in use.
+- Making the documents again after sending them means sending the new contract again. A signed contract cannot be made again.
+
+### Upgrade notes
+- Run migration `1793800000000-MonthlyOfferSalaryAndContractSending`. It restates existing offers per month (÷ 12) and adds the "contract sent" date. Contracts already in a candidate's portal count as sent.
+- Deploy the API before the web app; the new web app asks for fields only the new API has.
+- The n8n workflow needs no change.
 
 ### Known issues
 - Closing a candidate's onboarding does not withdraw the offer behind it. A new offer for the same application is then refused with "offer active for this application", and nothing in the app clears it (QA-008, Linear TET-311).

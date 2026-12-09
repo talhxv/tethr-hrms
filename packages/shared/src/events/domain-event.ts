@@ -344,8 +344,9 @@ export type DomainEventPayloads = {
     readonly onboardingCaseId: OnboardingCaseId;
     readonly step: OnboardingAutomationStep;
   };
-  // The workflow finished the contract step: the contract, the NDA and the
-  // salary letter are in Drive and waiting for HR's review. The links are
+  // The workflow finished the contract step: the contract and the salary
+  // letter are in Drive and waiting for HR's review (ndaUrl stays null; there
+  // is no NDA in use). The links are
   // snapshots of what was filed, so the Slack notice needs no second lookup.
   // salaryLetterUrl is null when no letter was needed (see `note`).
   'onboarding.documentsReady': {

@@ -27,7 +27,9 @@ export class PreHireOnboardingView {
   @Field()
   jobTitle!: string;
 
-  @Field(() => Float)
+  @Field(() => Float, {
+    deprecationReason: 'Offers are monthly now; use monthlySalary. This is monthlySalary × 12.',
+  })
   annualSalary!: number;
 
   @Field(() => Float)
@@ -53,6 +55,11 @@ export class PreHireOnboardingView {
 
   @Field(() => String, { nullable: true })
   formSubmittedAt!: string | null;
+
+  // When HR sent the contract. The contract link stays hidden from the
+  // candidate until then.
+  @Field(() => String, { nullable: true })
+  contractSentAt!: string | null;
 
   @Field(() => String, { nullable: true })
   contractSignedAt!: string | null;
@@ -80,6 +87,7 @@ export class PreHireOnboardingView {
   @Field(() => String, { nullable: true })
   contractUrl!: string | null;
 
+  // No NDA is in use; kept for older clients, and null until a contract is sent.
   @Field(() => String, { nullable: true })
   ndaUrl!: string | null;
 }
@@ -274,21 +282,50 @@ export class OnboardingAutomationSettingsView {
   ready!: boolean;
 }
 
+// A hire whose contract is made and waiting for HR to review and send it.
+@ObjectType('ContractToSend')
+export class ContractToSendView {
+  @Field(() => ID)
+  offerId!: string;
+
+  @Field(() => ID)
+  candidateId!: string;
+
+  @Field()
+  candidateName!: string;
+
+  // Where HR emails the contract.
+  @Field()
+  personalEmail!: string;
+
+  @Field()
+  jobTitle!: string;
+
+  @Field()
+  employerName!: string;
+
+  @Field(() => String, { nullable: true })
+  contractUrl!: string | null;
+}
+
 const money = (value: string): number => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? Math.round(parsed * 100) / 100 : 0;
 };
 
+// The candidate's own view. The contract only appears once HR has
+// reviewed and sent them.
 export const toPreHireView = (onboarding: OnboardingCase): PreHireOnboardingView => {
-  const annual = money(onboarding.annualSalary);
+  const monthly = money(onboarding.monthlySalary);
+  const contractSent = onboarding.contractSentAt !== null;
   return {
     id: onboarding.id,
     status: onboarding.status,
     candidateName: onboarding.candidateName,
     employerName: onboarding.employerName,
     jobTitle: onboarding.jobTitle,
-    annualSalary: annual,
-    monthlySalary: Math.round((annual / 12) * 100) / 100,
+    annualSalary: Math.round(monthly * 12 * 100) / 100,
+    monthlySalary: monthly,
     salaryCurrency: onboarding.salaryCurrency,
     startDate: onboarding.startDate,
     probationDays: onboarding.probationDays,
@@ -296,6 +333,7 @@ export const toPreHireView = (onboarding: OnboardingCase): PreHireOnboardingView
     respondedAt: iso(onboarding.respondedAt),
     hasEmployeeRecord: onboarding.employeeId !== null,
     formSubmittedAt: iso(onboarding.formSubmittedAt),
+    contractSentAt: iso(onboarding.contractSentAt),
     contractSignedAt: iso(onboarding.contractSignedAt),
     activatedAt: iso(onboarding.activatedAt),
     offerValidUntil: onboarding.inviteExpiresAt.toISOString(),
@@ -303,8 +341,8 @@ export const toPreHireView = (onboarding: OnboardingCase): PreHireOnboardingView
     partTimeStartDate: onboarding.partTimeStartDate,
     partTimeEndDate: onboarding.partTimeEndDate,
     offerLetterUrl: onboarding.offerLetterUrl,
-    contractUrl: onboarding.contractUrl,
-    ndaUrl: onboarding.ndaUrl,
+    contractUrl: contractSent ? onboarding.contractUrl : null,
+    ndaUrl: contractSent ? onboarding.ndaUrl : null,
   };
 };
 
@@ -322,6 +360,9 @@ export const toCaseView = (view: HrOnboardingView): OnboardingCaseView => {
   const { onboarding } = view;
   return {
     ...toPreHireView(onboarding),
+    // HR sees the documents as soon as they exist, to review them.
+    contractUrl: onboarding.contractUrl,
+    ndaUrl: onboarding.ndaUrl,
     offerId: onboarding.offerId,
     offerStatus: view.offerStatus,
     personalEmail: onboarding.personalEmail,

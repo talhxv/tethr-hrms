@@ -10137,3 +10137,310 @@ label.record-field-label {
     justify-content: flex-start;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   New offer on the hiring board. The monthly salary first (with the same
+   figure in the other currency, which the letters also print), then when they
+   start and how they are engaged, then the usual terms, folded away.
+   --------------------------------------------------------------------------- */
+.offer-form {
+  display: grid;
+  gap: var(--hrms-space-4);
+  flex-basis: 100%;
+  margin-top: var(--hrms-space-3);
+  padding: var(--hrms-space-4);
+  background: var(--hrms-color-background-primary);
+  border: 1px solid var(--hrms-color-border-light);
+  border-radius: var(--hrms-radius-md);
+}
+
+.offer-form-head {
+  display: grid;
+  gap: 2px;
+}
+
+.offer-form-title {
+  color: var(--hrms-color-text-primary);
+  font-weight: var(--hrms-font-weight-semi-bold);
+}
+
+.offer-form-sub,
+.offer-form-hint {
+  color: var(--hrms-color-text-tertiary);
+  font-size: var(--hrms-font-size-xs);
+}
+
+.offer-form-section {
+  display: grid;
+  gap: var(--hrms-space-2);
+}
+
+.offer-form-label,
+.offer-segment legend {
+  color: var(--hrms-color-text-secondary);
+  font-size: var(--hrms-font-size-xs);
+  font-weight: var(--hrms-font-weight-medium);
+}
+
+/* One control: the currency, the amount, and how often it is paid. */
+.offer-money {
+  display: flex;
+  align-items: stretch;
+  height: 36px;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--hrms-color-background-secondary);
+  border: 1px solid var(--hrms-color-border-medium);
+  border-radius: var(--hrms-radius-sm);
+}
+
+.offer-money:focus-within {
+  outline: 3px solid var(--hrms-color-border-blue);
+  outline-offset: 1px;
+}
+
+.offer-money select,
+.offer-money input {
+  min-width: 0;
+  height: 100%;
+  color: var(--hrms-color-text-primary);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.offer-money select:focus-visible,
+.offer-money input:focus-visible {
+  outline: none;
+}
+
+.offer-money:has([aria-invalid='true']),
+.offer-form .field input[aria-invalid='true'] {
+  border-color: var(--hrms-color-text-danger);
+}
+
+.offer-money .offer-money-currency {
+  flex: 0 0 auto;
+  /* Explicit, so the native list stays readable in Windows dark mode. */
+  background-color: var(--hrms-color-background-secondary);
+  padding: 0 var(--hrms-space-2) 0 var(--hrms-space-3);
+  border-right: 1px solid var(--hrms-color-border-light);
+  font-weight: var(--hrms-font-weight-medium);
+  cursor: pointer;
+}
+
+.offer-money .offer-money-amount {
+  flex: 1;
+  padding: 0 var(--hrms-space-3);
+  font-size: var(--hrms-font-size-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.offer-money-unit,
+.offer-money-code {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--hrms-space-3);
+  color: var(--hrms-color-text-tertiary);
+  font-size: var(--hrms-font-size-sm);
+  white-space: nowrap;
+}
+
+.offer-money-code {
+  padding-right: 0;
+}
+
+.offer-money-small {
+  width: 168px;
+  height: 32px;
+}
+
+.offer-money-small .offer-money-amount {
+  font-size: var(--hrms-font-size-sm);
+}
+
+.offer-equivalent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hrms-space-2) var(--hrms-space-3);
+}
+
+.offer-equivalent label {
+  color: var(--hrms-color-text-secondary);
+  font-size: var(--hrms-font-size-xs);
+}
+
+.offer-form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--hrms-space-3);
+}
+
+.offer-form-row .field {
+  margin-bottom: 0;
+}
+
+/* Engagement: three choices side by side, one picked. */
+.offer-segment {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.offer-segment legend {
+  margin-bottom: var(--hrms-space-1);
+  padding: 0;
+}
+
+.offer-segment-options {
+  display: flex;
+  height: 32px;
+  padding: 2px;
+  background: var(--hrms-color-background-secondary);
+  border: 1px solid var(--hrms-color-border-medium);
+  border-radius: var(--hrms-radius-sm);
+}
+
+.offer-segment-option {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.offer-segment-option input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.offer-segment-option span {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--hrms-space-2);
+  overflow: hidden;
+  color: var(--hrms-color-text-secondary);
+  font-size: var(--hrms-font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: var(--hrms-radius-sm);
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.offer-segment-option input:hover + span {
+  color: var(--hrms-color-text-primary);
+}
+
+.offer-segment-option input:checked + span {
+  color: var(--hrms-color-text-primary);
+  background: var(--hrms-color-background-primary);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--hrms-color-text-primary) 14%, transparent);
+  font-weight: var(--hrms-font-weight-medium);
+}
+
+.offer-segment-option input:focus-visible + span {
+  outline: 2px solid var(--hrms-color-border-blue);
+  outline-offset: 1px;
+}
+
+.offer-days {
+  display: flex;
+  align-items: center;
+  gap: var(--hrms-space-2);
+}
+
+.offer-days input {
+  width: 88px;
+  font-variant-numeric: tabular-nums;
+}
+
+.offer-days span {
+  color: var(--hrms-color-text-tertiary);
+  font-size: var(--hrms-font-size-sm);
+}
+
+.offer-terms {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hrms-space-2);
+  color: var(--hrms-color-text-secondary);
+  font-size: var(--hrms-font-size-sm);
+}
+
+.offer-form-error {
+  margin: 0;
+}
+
+.offer-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hrms-space-2);
+}
+
+@media (max-width: 520px) {
+  .offer-form-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .offer-segment-option span {
+    transition: none;
+  }
+}
+
+/* Hires whose contract is made and waiting for HR to review and send. */
+.contracts-to-send {
+  display: grid;
+  gap: var(--hrms-space-2);
+  margin-bottom: var(--hrms-space-4);
+  padding: var(--hrms-space-3) var(--hrms-space-4);
+  background: color-mix(in srgb, var(--hrms-color-accent-accent9) 7%, var(--hrms-color-background-primary));
+  border: 1px solid color-mix(in srgb, var(--hrms-color-accent-accent9) 24%, transparent);
+  border-radius: var(--hrms-radius-md);
+}
+
+.contracts-to-send-title {
+  display: flex;
+  align-items: center;
+  gap: var(--hrms-space-2);
+  margin: 0;
+  color: var(--hrms-color-text-primary);
+  font-size: var(--hrms-font-size-md);
+  font-weight: var(--hrms-font-weight-semi-bold);
+}
+
+.contracts-to-send-list {
+  display: grid;
+  gap: var(--hrms-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.contracts-to-send-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--hrms-space-1) var(--hrms-space-2);
+  font-size: var(--hrms-font-size-sm);
+}
+
+.contracts-to-send-item .link-button {
+  font-weight: var(--hrms-font-weight-medium);
+}
+
+.contracts-to-send-meta {
+  color: var(--hrms-color-text-tertiary);
+  overflow-wrap: anywhere;
+}

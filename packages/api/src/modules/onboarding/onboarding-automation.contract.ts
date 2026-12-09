@@ -22,7 +22,7 @@ export const CALLBACK_PATH = '/automations/onboarding/callback';
 
 export const STEP_LABELS: Readonly<Record<OnboardingAutomationStep, string>> = {
   offer: 'Offer letter and portal invite',
-  contract: 'Contract, NDA and salary account letter',
+  contract: 'Contract and salary account letter',
 };
 
 // The Notion Status each step stood for — what the workflow's Switch matches.
@@ -66,7 +66,8 @@ export type PayloadSource = {
     readonly personalEmail: string;
     readonly jobTitle: string;
     readonly employerName: string;
-    readonly annualSalary: string;
+    // Monthly, in salaryCurrency (offers are made per month).
+    readonly monthlySalary: string;
     readonly salaryCurrency: string;
     readonly monthlySalaryUsd: string | null;
     readonly monthlySalaryPkr: string | null;
@@ -132,9 +133,10 @@ const joinAddress = (answers: IntakeAnswers | null): string | null => {
 
 export const buildPayload = (source: PayloadSource) => {
   const { onboarding, answers } = source;
-  const annual = Number(onboarding.annualSalary);
-  const annualSalary = Number.isFinite(annual) ? roundMoney(annual) : 0;
-  const monthlySalary = roundMoney(annualSalary / 12);
+  const monthly = Number(onboarding.monthlySalary);
+  const monthlySalary = Number.isFinite(monthly) ? roundMoney(monthly) : 0;
+  // Still sent for workflows that read it; the offer itself is monthly.
+  const annualSalary = roundMoney(monthlySalary * 12);
   const monthlySalaryUsd = moneyOrNull(onboarding.monthlySalaryUsd);
   const monthlySalaryPkr = moneyOrNull(onboarding.monthlySalaryPkr);
   const currency = onboarding.salaryCurrency.toUpperCase();
@@ -304,9 +306,11 @@ const callbackSchema = z.object({
   // Gmail draft link returned by the offer branch. The generated document URL
   // remains in documentUrl/docUrl; these are distinct artifacts.
   gmailDraftUrl: looseUrl,
-  // The contract step returns the NDA and the salary letter alongside the
-  // contract (documentUrl). The salary letter is absent when the person
-  // already banks with Bank Al Habib and no letter is needed.
+  // The contract step returns the salary letter alongside the contract
+  // (documentUrl). The salary letter is absent when the person already banks
+  // with Bank Al Habib and no letter is needed. There is no NDA today; ndaUrl
+  // is still accepted (and stored, not shown) so a workflow that sends it is
+  // not refused.
   ndaUrl: looseUrl,
   salaryLetterUrl: looseUrl,
   // The person's Drive folder (the workflow's `folderUrl`).

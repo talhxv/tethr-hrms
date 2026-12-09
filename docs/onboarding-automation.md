@@ -21,10 +21,22 @@ Gmail draft. HR opens and sends that email in Gmail. Only after sending does HR
 click **Mark sent** in the HRMS. Creating an offer never sends an email, and
 **Mark sent** only records that HR has sent it; it does not call Gmail.
 
-**Two steps, not three.** HR runs **offer** (offer letter and portal invite) and
-**contract**. The contract step now makes the contract, the NDA **and** the salary
-account letter in one run (see "The contract step makes both letters"). There is no
+**Two steps, not three.** **offer** (offer letter and portal invite) and
+**contract**. The contract step now makes the contract **and** the salary account
+letter in one run (see "The contract step makes both letters"). No NDA is in use. There is no
 separate salary-letter step and no `Salary Letter - Review` status.
+
+**Contract timing in the HRMS:** the contract step starts **by itself** as soon as
+the new hire sends their onboarding form, so `requestedByUserId` is `null` on those
+runs. HR can still start it again from the onboarding panel. The documents go to HR
+first (the Slack message), never straight to the candidate: HR reviews them, emails
+the contract from Gmail, then clicks **Mark contract sent**, which is what
+lets the candidate sign in their portal. The workflow keeps doing what it does today
+(save to Drive, post to Slack) and must not email the contract to the candidate.
+
+**Salaries are monthly.** HR now enters the offer as a monthly salary.
+`offer.monthlySalary`, `Salary (USD)` and `Salary (PKR)` are the monthly figures the
+letters print, as before; `offer.annualSalary` is still sent and is simply that × 12.
 
 ## What stays the same
 
@@ -78,7 +90,8 @@ For the offer, forward the Apps Script node `HTTP Request - To AppScript` and
 include `gmailDraftUrl` from the Gmail draft node's returned draft id, for example
 `https://mail.google.com/mail/u/0/#drafts/<draft-id>`. For the contract run, see
 the next section. The HRMS reads `success`, `error`, `docUrl`, `gmailDraftUrl`,
-`ndaUrl`, `salaryLetterUrl` and `folderUrl` and ignores the rest. **Keep the Slack
+`salaryLetterUrl` and `folderUrl` and ignores the rest (an `ndaUrl` is accepted but
+not shown anywhere, since there is no NDA). **Keep the Slack
 success messages after it** (or drop them: the HRMS now posts the document links
 itself, see "Slack").
 
@@ -87,7 +100,7 @@ itself, see "Slack").
 One `Contract Letter - Review` request does all of this, in order, with **one**
 callback at the end:
 
-1. Contract and NDA, as today (`HTTP Request - To AppScript1`).
+1. The contract, as today (`HTTP Request - To AppScript1`). There is no NDA.
 2. Straight on to the salary letter, as today's `Salary Letter - Review` branch does
    (the salary calculation, the bank-account questions, `HTTP Request`), **without**
    going back to Notion or waiting for another status.
@@ -98,7 +111,6 @@ callback at the end:
   runId: $('Webhook').item.json.body.runId,
   success: true,
   docUrl: <the contract link>,
-  ndaUrl: <the NDA link>,
   salaryLetterUrl: <the salary letter link>,
   folderUrl: <the Drive folder link>
 } }}
@@ -110,14 +122,14 @@ callback at the end:
   that note in Slack in place of the letter link.
 - **Something fails part-way** (say the contract was made but the salary letter was not):
   send `success: false` with `error` saying what failed, and include any links you did
-  make (`docUrl`, `ndaUrl`). The HRMS keeps those links on the candidate, marks the run
+  make (`docUrl`). The HRMS keeps those links on the candidate, marks the run
   failed, and HR runs the step again. Re-running makes the documents again, so delete
   the earlier copies in Drive first if you do not want duplicates.
 
 ### Slack: the HRMS posts the document links
 
 When the contract run succeeds, the HRMS posts one message in Slack with links to the
-contract, the NDA, the salary letter and the Drive folder, asking the HR manager to open
+contract, the salary letter and the Drive folder, asking the HR manager to open
 and review each one. It uses the HRMS's own Slack webhook; you do not need to build it.
 Your existing Slack success messages are optional now and can stay or go.
 
@@ -229,6 +241,7 @@ same facts in plain fields (`version` 4):
     "employmentBasis": "fullTime|partTime|intern",
     "employmentType": "Full-Time",
     "currency": "USD",
+    "annualSalary": 12000,
     "monthlySalary": 1000,
     "monthlySalaryUsd": 1000,
     "monthlySalaryPkr": 280000,
@@ -279,8 +292,10 @@ wrong secret, `404` unknown run, `503` not configured. A repeat call is harmless
    (default 2). For "Email portal invite": `RESEND_API_KEY` and `EMAIL_FROM`
    (otherwise HR copies the link by hand).
 2. Apply migrations `1793730000000-PreHireOnboarding`,
-   `1793740000000-OnboardingWorkflowFit`, `1793780000000-OfferEngagementColumns`
-   and `1793790000000-OfferGmailDraftLink`, one at a time. The offer-column
+   `1793740000000-OnboardingWorkflowFit`, `1793780000000-OfferEngagementColumns`,
+   `1793790000000-OfferGmailDraftLink` and `1793800000000-MonthlyOfferSalaryAndContractSending`,
+   one at a time. The last one restates existing offers per month (÷ 12) and adds
+   the "contract sent" date. The offer-column
    repair is idempotent on databases where those columns already exist.
 3. Redeploy API and web. In Settings → Automations: webhook URL, and for each employer the
    client id, the **employee ID code** and the **next number** (carrying on from Notion:

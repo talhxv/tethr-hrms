@@ -12,6 +12,8 @@ export class Offer extends TenantScopedEntity {
   @Column({ type: 'uuid' })
   applicationId!: string;
 
+  // The MONTHLY base salary, in salaryCurrency: the figure the onboarding
+  // letters print. Payroll's annual amount is this × 12.
   @Column({ type: 'numeric', precision: 14, scale: 2 })
   baseSalary!: string;
 

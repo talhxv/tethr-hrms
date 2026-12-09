@@ -35,7 +35,7 @@ export class CreateOfferInput {
   @IsUUID()
   applicationId!: string;
 
-  @Field(() => Float)
+  @Field(() => Float, { description: 'Monthly base salary, in salaryCurrency.' })
   @IsNumber()
   @Min(1)
   baseSalary!: number;

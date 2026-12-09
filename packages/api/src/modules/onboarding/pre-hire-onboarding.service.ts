@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 import {
+  otherOfferCurrency,
   toId,
   type EmployeeId,
   type FormId,
@@ -12,7 +13,7 @@ import {
 } from '@hrms/shared';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, type FindOptionsWhere } from 'typeorm';
+import { DataSource, In, IsNull, Not, type FindOptionsWhere } from 'typeorm';
 
 import { ConflictError, NotFoundError, ValidationFailedError } from '../../common/errors';
 import { AuditService } from '../../core/audit/audit.service';
@@ -61,6 +62,17 @@ export type InviteDescription = {
   readonly employerName: string;
   readonly email: string;
   readonly alreadySetUp: boolean;
+};
+
+// A hire whose contract is made but not yet sent: HR's to-do list.
+export type ContractToSend = {
+  readonly offerId: string;
+  readonly candidateId: string;
+  readonly candidateName: string;
+  readonly personalEmail: string;
+  readonly jobTitle: string;
+  readonly employerName: string;
+  readonly contractUrl: string | null;
 };
 
 // Two names match when they are the same words, ignoring case and spacing —
@@ -140,7 +152,7 @@ export class PreHireOnboardingService {
             personalEmail: candidate.email.toLowerCase(),
             jobTitle: posting.title,
             employerName,
-            annualSalary: offer.baseSalary,
+            monthlySalary: offer.baseSalary,
             salaryCurrency: offer.salaryCurrency,
             startDate: offer.startDate,
             probationDays: offer.probationDays,
@@ -260,7 +272,14 @@ export class PreHireOnboardingService {
     return this.inEmployer(offerId, 'attach an onboarding document', async (onboarding) => {
       const value = url?.trim() || null;
       if (kind === 'offerLetter') onboarding.offerLetterUrl = value;
-      if (kind === 'contract') onboarding.contractUrl = value;
+      if (kind === 'contract' && value !== onboarding.contractUrl) {
+        if (onboarding.contractSignedAt) {
+          throw new ValidationFailedError('They have already signed the contract.');
+        }
+        // A different contract has to be reviewed and sent again.
+        onboarding.contractUrl = value;
+        onboarding.contractSentAt = null;
+      }
       if (kind === 'nda') onboarding.ndaUrl = value;
       if (kind === 'salaryLetter') onboarding.salaryLetterUrl = value;
       if (kind === 'documentsFolder') onboarding.documentsFolderUrl = value;
@@ -289,6 +308,10 @@ export class PreHireOnboardingService {
       const before = { usd: onboarding.monthlySalaryUsd, pkr: onboarding.monthlySalaryPkr };
       onboarding.monthlySalaryUsd = monthlySalaryUsd.toFixed(2);
       onboarding.monthlySalaryPkr = monthlySalaryPkr.toFixed(2);
+      // The offer's own figure follows, so the portal shows what the letters say.
+      const currency = onboarding.salaryCurrency.toUpperCase();
+      if (currency === 'USD') onboarding.monthlySalary = onboarding.monthlySalaryUsd;
+      if (currency === 'PKR') onboarding.monthlySalary = onboarding.monthlySalaryPkr;
       const saved = await this.cases.save(onboarding);
       await this.audit.record({
         action: 'setSalaries',
@@ -299,6 +322,77 @@ export class PreHireOnboardingService {
       });
       return saved;
     });
+  }
+
+  // HR has reviewed the contract and emailed it to the hire. Only now does the
+  // contract appear in their portal for signing.
+  async markContractSent(offerId: string): Promise<OnboardingCase> {
+    return this.inEmployer(offerId, 'mark a contract as sent', async (onboarding) => {
+      if (onboarding.status !== 'accepted') {
+        throw new ValidationFailedError('Only an accepted offer has a contract to send.');
+      }
+      if (!onboarding.contractUrl) {
+        throw new ValidationFailedError('The contract is not made yet.');
+      }
+      if (onboarding.contractSignedAt) {
+        throw new ValidationFailedError('They have already signed the contract.');
+      }
+      if (onboarding.contractSentAt) return onboarding;
+      onboarding.contractSentAt = new Date();
+      const saved = await this.cases.save(onboarding);
+      await this.audit.record({
+        action: 'markContractSent',
+        resourceType: 'onboarding_case',
+        resourceId: saved.id,
+      });
+      return saved;
+    });
+  }
+
+  // Every accepted hire whose contract is made but not sent, across the
+  // employers Tethr hires for. A read after the operator guard, like
+  // viewForOffer: each employer's cases are read in that workspace.
+  async contractsToSend(): Promise<ContractToSend[]> {
+    await this.platformScope.assertOperator(PERMISSIONS.candidateManage);
+    const accepted = (await this.offers.listOffers()).filter(
+      (record) => record.offer.status === 'accepted' && record.posting && record.candidate,
+    );
+    const byEmployer = new Map<string, typeof accepted>();
+    for (const record of accepted) {
+      const employerId = record.posting?.sourceOrganizationId as string;
+      byEmployer.set(employerId, [...(byEmployer.get(employerId) ?? []), record]);
+    }
+    const userId = this.tenantContext.getUserId();
+    const result: ContractToSend[] = [];
+    for (const [employerId, records] of byEmployer) {
+      const cases = await this.tenantContext.run(
+        { organizationId: toId<OrganizationId>(employerId), userId },
+        () =>
+          this.cases.find({
+            where: {
+              offerId: In(records.map((record) => record.offer.id)),
+              status: 'accepted',
+              contractUrl: Not(IsNull()),
+              contractSentAt: IsNull(),
+              contractSignedAt: IsNull(),
+            } as FindOptionsWhere<OnboardingCase>,
+          }),
+      );
+      for (const onboarding of cases) {
+        const record = records.find((item) => item.offer.id === onboarding.offerId);
+        if (!record) continue;
+        result.push({
+          offerId: onboarding.offerId,
+          candidateId: record.application.candidateId,
+          candidateName: onboarding.candidateName,
+          personalEmail: onboarding.personalEmail,
+          jobTitle: onboarding.jobTitle,
+          employerName: onboarding.employerName,
+          contractUrl: onboarding.contractUrl,
+        });
+      }
+    }
+    return result.sort((left, right) => left.candidateName.localeCompare(right.candidateName));
   }
 
   // Emails the candidate their portal invite from the HRMS. The offer letter
@@ -505,7 +599,7 @@ export class PreHireOnboardingService {
     if (!onboarding.formSubmittedAt) {
       throw new ValidationFailedError('Fill in the onboarding form first.');
     }
-    if (!onboarding.contractUrl) {
+    if (!onboarding.contractUrl || !onboarding.contractSentAt) {
       throw new ValidationFailedError('Your contract is not ready yet.');
     }
     if (onboarding.contractSignedAt) return onboarding;
@@ -646,7 +740,34 @@ export class PreHireOnboardingService {
     if (!onboarding || onboarding.formSubmittedAt) return;
     onboarding.formSubmittedAt = submission.submittedAt;
     onboarding.formSubmissionId = submission.id;
-    await this.cases.save(onboarding);
+    const saved = await this.cases.save(onboarding);
+    await this.startContract(saved);
+  }
+
+  // The details are in, so the contract and salary letter are made
+  // straight away. They go to HR (Slack and the hiring board) for review, not
+  // to the candidate. Anything that stops the step is recorded on the case as
+  // a failed run with the reason, for HR to fix and start again by hand.
+  private async startContract(onboarding: OnboardingCase): Promise<void> {
+    if (onboarding.status !== 'accepted' || !onboarding.employeeId || onboarding.contractUrl) return;
+    if (!(await this.automation.isReadyFor(onboarding.hiringOrganizationId))) return;
+    try {
+      await this.ensureEmployeeNumber(onboarding);
+      const blocker = await this.automation.workflowBlocker(onboarding, 'contract');
+      if (blocker) {
+        await this.automation.recordBlockedRun(onboarding, 'contract', null, blocker);
+        return;
+      }
+      await this.automation.requestRun(onboarding, 'contract', null);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.warn(`Contract not started for onboarding ${onboarding.id}: ${message}`);
+      // Already running: nothing to tell HR.
+      if (error instanceof ConflictError) return;
+      await this.automation
+        .recordBlockedRun(onboarding, 'contract', null, message)
+        .catch(() => undefined);
+    }
   }
 
   // ======== Internals ========
@@ -676,6 +797,9 @@ export class PreHireOnboardingService {
       );
     }
     if (step === 'contract') {
+      if (onboarding.contractSignedAt) {
+        throw new ValidationFailedError('They have already signed the contract.');
+      }
       // The contract prints the Employee ID, so it is made now if it was not
       // made when they accepted.
       await this.ensureEmployeeNumber(onboarding);
@@ -808,22 +932,22 @@ export class PreHireOnboardingService {
   }
 }
 
-// The case's two monthly salaries from the offer: its own amount (annual ÷ 12)
-// in its currency, and the stated equivalent in the other of USD/PKR.
+// The case's two monthly salaries from the offer: its own monthly amount in
+// its currency, and the stated equivalent in the other of USD/PKR.
 export const monthlySalaries = (
-  annualSalary: string,
+  monthlySalary: string,
   currency: string,
   equivalentMonthly: string | null,
 ): { monthlySalaryUsd: string | null; monthlySalaryPkr: string | null } => {
-  const own = (Math.round((Number(annualSalary) / 12) * 100) / 100).toFixed(2);
+  const own = (Math.round(Number(monthlySalary) * 100) / 100).toFixed(2);
   const other =
     equivalentMonthly !== null && Number(equivalentMonthly) > 0
       ? Number(equivalentMonthly).toFixed(2)
       : null;
-  switch (currency.toUpperCase()) {
-    case 'USD':
-      return { monthlySalaryUsd: own, monthlySalaryPkr: other };
+  switch (otherOfferCurrency(currency)) {
     case 'PKR':
+      return { monthlySalaryUsd: own, monthlySalaryPkr: other };
+    case 'USD':
       return { monthlySalaryUsd: other, monthlySalaryPkr: own };
     default:
       return { monthlySalaryUsd: null, monthlySalaryPkr: null };

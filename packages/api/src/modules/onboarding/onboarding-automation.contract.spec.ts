@@ -31,7 +31,7 @@ const source = (overrides: Partial<PayloadSource> = {}): PayloadSource => ({
     personalEmail: 'alex@example.com',
     jobTitle: 'Product Engineer',
     employerName: 'Acme Robotics',
-    annualSalary: '1800000.00',
+    monthlySalary: '150000.00',
     salaryCurrency: 'PKR',
     monthlySalaryUsd: '540.00',
     monthlySalaryPkr: '150000.00',
@@ -100,7 +100,7 @@ describe('onboarding automation contract', () => {
         onboarding: {
           ...source().onboarding,
           salaryCurrency: 'USD',
-          annualSalary: '12000.00',
+          monthlySalary: '1000.00',
           monthlySalaryUsd: '1000.00',
           monthlySalaryPkr: '280000.00',
           employmentBasis: 'partTime',
@@ -234,20 +234,20 @@ describe('onboarding automation contract', () => {
     });
   });
 
-  it('works out both monthly salaries from the offer', () => {
-    expect(monthlySalaries('1800000.00', 'PKR', '540.00')).toEqual({
+  it('works out both monthly salaries from the monthly offer', () => {
+    expect(monthlySalaries('150000.00', 'PKR', '540.00')).toEqual({
       monthlySalaryUsd: '540.00',
       monthlySalaryPkr: '150000.00',
     });
-    expect(monthlySalaries('12000.00', 'usd', '280000')).toEqual({
+    expect(monthlySalaries('1000', 'usd', '280000')).toEqual({
       monthlySalaryUsd: '1000.00',
       monthlySalaryPkr: '280000.00',
     });
-    expect(monthlySalaries('12000.00', 'USD', null)).toEqual({
+    expect(monthlySalaries('1000.00', 'USD', null)).toEqual({
       monthlySalaryUsd: '1000.00',
       monthlySalaryPkr: null,
     });
-    expect(monthlySalaries('12000.00', 'EUR', '1')).toEqual({
+    expect(monthlySalaries('1000.00', 'EUR', '1')).toEqual({
       monthlySalaryUsd: null,
       monthlySalaryPkr: null,
     });
@@ -331,6 +331,8 @@ describe('onboarding automation contract', () => {
       offerLetterUrl: null,
       offerDraftUrl: null,
       contractUrl: null,
+      // A contract sent earlier: new documents have to be reviewed and sent again.
+      contractSentAt: new Date(),
       ndaUrl: null,
       salaryLetterUrl: null,
       documentsFolderUrl: null,
@@ -353,6 +355,7 @@ describe('onboarding automation contract', () => {
       offerLetterUrl: 'https://x.test/o',
       offerDraftUrl: 'https://mail.google.com/mail/u/0/#drafts/draft-id',
       contractUrl: 'https://x.test/c',
+      contractSentAt: null,
       ndaUrl: 'https://x.test/n',
       salaryLetterUrl: 'https://x.test/s',
       documentsFolderUrl: 'https://x.test/f',
@@ -361,7 +364,7 @@ describe('onboarding automation contract', () => {
 });
 
 describe('the contract step makes both letters', () => {
-  it('reads the contract, NDA and salary letter from one callback', () => {
+  it('reads the contract and salary letter from one callback (an NDA link is still accepted)', () => {
     const parsed = parseCallback({
       runId: RUN_ID,
       success: true,
@@ -404,11 +407,11 @@ describe('the contract step makes both letters', () => {
   it('has just the offer and contract steps', () => {
     expect(STEP_LABELS).toEqual({
       offer: 'Offer letter and portal invite',
-      contract: 'Contract, NDA and salary account letter',
+      contract: 'Contract and salary account letter',
     });
   });
 
-  it('posts every document link for review, and escapes what it was given', () => {
+  it('posts the contract and salary letter for review, never an NDA, and escapes what it was given', () => {
     const message = renderSlack('onboardingDocumentsReady', {
       candidateName: 'Alex <!channel> Morgan',
       jobTitle: 'Product Engineer',
@@ -422,7 +425,8 @@ describe('the contract step makes both letters', () => {
     expect(message).toContain('Alex &lt;!channel&gt; Morgan');
     expect(message).toContain('Acme &amp; Co');
     expect(message).toContain('<https://drive.example.com/c?x=1&amp;y=2|Contract>');
-    expect(message).toContain('<https://drive.example.com/n|NDA>');
+    expect(message).not.toContain('NDA');
+    expect(message).not.toContain('drive.example.com/n');
     expect(message).toContain('<https://drive.example.com/s%7Cevil%3E|Salary account letter>');
     expect(message).toContain('Open their Drive folder');
     expect(message).toContain('HR manager');

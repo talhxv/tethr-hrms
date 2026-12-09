@@ -44,7 +44,7 @@ type StepState = 'done' | 'current' | 'upcoming';
 // Where the hire is: whose move it is, and what the next-step card shows.
 type Stage = 'offer' | 'form' | 'preparing' | 'sign' | 'ready' | 'active';
 
-const STEP_NAMES = ['Accept your offer', 'Fill in your details', 'Sign your contract and NDA', 'Ready for day one'] as const;
+const STEP_NAMES = ['Accept your offer', 'Fill in your details', 'Sign your contract', 'Ready for day one'] as const;
 const STEP_SHORT = ['Offer', 'Details', 'Contract', 'Day one'] as const;
 
 const stageOf = (onboarding: PreHireOnboarding): Stage => {
@@ -444,8 +444,8 @@ export const PreHirePortalPage = () => {
             </Eyebrow>
             <h2 className="portal-next-title">We are making your contract</h2>
             <p className="portal-copy">
-              Thanks for sending your details. HR is preparing your contract and NDA from them. We will email you when
-              they are ready to sign, and they will appear here.
+              Thanks for sending your details. HR is preparing your contract from them. We will email it to you when it
+              is ready to sign, and it will appear here.
             </p>
             {onboarding.formSubmittedAt ? (
               <p className="portal-meta">Details sent {shortDate(onboarding.formSubmittedAt)}. Nothing to do for now.</p>
@@ -456,22 +456,15 @@ export const PreHirePortalPage = () => {
         return (
           <form className="portal-sign" onSubmit={(event) => void onSign(event)}>
             <ObjectiveMarker />
-            <h2 className="portal-next-title">Sign your contract and NDA</h2>
+            <h2 className="portal-next-title">Sign your contract</h2>
             <p className="portal-copy">
-              Read both documents. Signing here records your name and the time as your agreement.
+              Read your contract. Signing here records your name and the time as your agreement.
             </p>
             <div className="portal-actions">
               {onboarding.contractUrl ? (
                 <a className="button button-secondary" href={onboarding.contractUrl} rel="noreferrer" target="_blank">
                   {fileIcon}
                   Employment contract
-                  {externalIcon}
-                </a>
-              ) : null}
-              {onboarding.ndaUrl ? (
-                <a className="button button-secondary" href={onboarding.ndaUrl} rel="noreferrer" target="_blank">
-                  {fileIcon}
-                  NDA
                   {externalIcon}
                 </a>
               ) : null}
@@ -484,7 +477,7 @@ export const PreHirePortalPage = () => {
             />
             <button className="button button-primary" disabled={signing} type="submit">
               {signIcon}
-              {signing ? 'Signing…' : 'Sign contract and NDA'}
+              {signing ? 'Signing…' : 'Sign contract'}
             </button>
           </form>
         );
@@ -551,13 +544,9 @@ export const PreHirePortalPage = () => {
       name: 'Employment contract',
       url: onboarding.contractUrl,
       state: signedState,
-      pending: 'Comes after your details',
-    },
-    {
-      name: 'NDA',
-      url: onboarding.ndaUrl,
-      state: signedState,
-      pending: onboarding.contractUrl ? 'Part of your contract' : 'Comes with your contract',
+      pending: onboarding.formSubmittedAt
+        ? 'Being prepared; HR will email it'
+        : 'Comes after your details',
     },
   ];
 

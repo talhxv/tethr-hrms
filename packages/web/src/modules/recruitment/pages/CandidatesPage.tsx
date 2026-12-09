@@ -3,12 +3,14 @@ import {
   APPLICATION_OUTCOMES,
   APPLICATION_STAGES,
   formatDate,
+  formatMoney,
   type ApplicationOutcome,
   type ApplicationStage,
 } from '@hrms/shared';
 import type { MainColorName } from '@hrms/ui';
 import {
   IconAlertTriangle,
+  IconFileText,
   IconFilterOff,
   IconPlus,
   IconRefresh,
@@ -20,7 +22,6 @@ import { useQuery } from '../../../app/apollo-hooks';
 import { StatusChip } from '../../../components/chip/StatusChip';
 import { useConfirm } from '../../../components/confirm/ConfirmProvider';
 import { EmptyState } from '../../../components/empty-state/EmptyState';
-import { focusFirstByName } from '../../../components/form/validation';
 import { FieldGroup } from '../../../components/record-panel/FieldGroup';
 import { FieldRow } from '../../../components/record-panel/FieldRow';
 import { useInlineCreate } from '../../../components/record-panel/useInlineCreate';
@@ -35,6 +36,8 @@ import { useListView } from '../../../components/view-bar/useListView';
 import { ViewBar } from '../../../components/view-bar/ViewBar';
 import { useTheme } from '../../../providers/theme/useTheme';
 import { PreHireOnboardingPanel } from '../../onboarding/components/PreHireOnboardingPanel';
+import { CONTRACTS_TO_SEND_QUERY } from '../../onboarding/graphql/onboarding.operations';
+import { OfferForm, type OfferFormValues } from '../components/OfferForm';
 import {
   ACCEPT_OFFER_MUTATION,
   CANDIDATE_DETAIL_QUERY,
@@ -150,10 +153,19 @@ const emptyCandidateDraft = (): CandidateDraft => ({
   portfolio: '',
 });
 
-// The other of USD/PKR: the onboarding workflow needs the monthly salary in
-// both. Null for any other currency (the workflow only handles these two).
-const otherOnboardingCurrency = (currency: string): 'USD' | 'PKR' | null =>
-  currency === 'USD' ? 'PKR' : currency === 'PKR' ? 'USD' : null;
+type ContractToSend = {
+  readonly offerId: string;
+  readonly candidateId: string;
+  readonly candidateName: string;
+  readonly personalEmail: string;
+  readonly jobTitle: string;
+  readonly employerName: string;
+  readonly contractUrl: string | null;
+};
+
+// Contracts are made in the background after a hire sends their details, so
+// the list refreshes on its own while the page is open.
+const CONTRACTS_POLL_MS = 60_000;
 
 export const CandidatesPage = () => {
   const { theme } = useTheme();
@@ -176,19 +188,11 @@ export const CandidatesPage = () => {
   const [declineOffer] = useMutation(DECLINE_OFFER_MUTATION);
   const [offerFormFor, setOfferFormFor] = useState<string | null>(null);
   const [offerError, setOfferError] = useState<string | null>(null);
-  const [offerForm, setOfferForm] = useState({
-    baseSalary: '',
-    salaryCurrency: 'USD',
-    equivalentMonthlySalary: '',
-    startDate: '',
-    probationDays: '90',
-    noticePeriodDays: '30',
-    employmentBasis: 'fullTime',
-    partTimeStartDate: '',
-    partTimeEndDate: '',
-    notes: '',
-  });
   const offers = offersData?.offers ?? [];
+  const { data: contractsData, refetch: refetchContracts } = useQuery<{
+    readonly contractsToSend: readonly ContractToSend[];
+  }>(CONTRACTS_TO_SEND_QUERY, { pollInterval: CONTRACTS_POLL_MS });
+  const contractsToSend = contractsData?.contractsToSend ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [applicationDrafts, setApplicationDrafts] = useState<
     Record<string, { stage: ApplicationStage; outcome: ApplicationOutcome; rating: string }>
@@ -268,11 +272,12 @@ export const CandidatesPage = () => {
     },
   ];
 
-  const openCandidate = (candidate: CandidateRecord): void => {
+  const openCandidateById = (candidateId: string): void => {
     if (create.draft !== null) create.discard();
-    setSelectedId(candidate.id);
-    void loadDetail({ variables: { id: candidate.id } });
+    setSelectedId(candidateId);
+    void loadDetail({ variables: { id: candidateId } });
   };
+  const openCandidate = (candidate: CandidateRecord): void => openCandidateById(candidate.id);
 
   const startCreate = (): void => {
     setSelectedId(null);
@@ -342,6 +347,37 @@ export const CandidatesPage = () => {
             </button>
           </div>
         </header>
+
+        {contractsToSend.length > 0 ? (
+          <section aria-labelledby="contracts-to-send-title" className="contracts-to-send">
+            <h2 className="contracts-to-send-title" id="contracts-to-send-title">
+              <IconFileText
+                aria-hidden="true"
+                size={theme.icon.size.md}
+                stroke={theme.icon.stroke.md}
+              />
+              {contractsToSend.length === 1
+                ? '1 contract to review and send'
+                : `${contractsToSend.length} contracts to review and send`}
+            </h2>
+            <ul className="contracts-to-send-list">
+              {contractsToSend.map((item) => (
+                <li className="contracts-to-send-item" key={item.offerId}>
+                  <button
+                    className="link-button"
+                    type="button"
+                    onClick={() => openCandidateById(item.candidateId)}
+                  >
+                    {item.candidateName}
+                  </button>
+                  <span className="contracts-to-send-meta">
+                    {item.jobTitle} at {item.employerName} · send to {item.personalEmail}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
 
         <section className="table-shell" aria-label="Candidates">
           <ViewBar
@@ -516,75 +552,13 @@ export const CandidatesPage = () => {
             <div className="record-list">
               {detail.applications.map((application) => {
                 const draft = draftFor(application);
-                const submitOffer = async (application: ApplicationRecord): Promise<void> => {
-                  const missingSalary = offerForm.baseSalary.trim() === '';
-                  const missingStart = offerForm.startDate === '';
-                  if (missingSalary || missingStart) {
-                    setOfferError(
-                      missingSalary && missingStart
-                        ? 'Enter a base salary and start date before creating the offer.'
-                        : missingSalary
-                          ? 'Enter a base salary before creating the offer.'
-                          : 'Choose a start date before creating the offer.',
-                    );
-                    focusFirstByName(document.querySelector<HTMLElement>('.side-panel'), [
-                      ...(missingSalary ? [`offer-salary-${application.id}`] : []),
-                      ...(missingStart ? [`offer-start-${application.id}`] : []),
-                    ]);
-                    return;
-                  }
-                  setOfferError(null);
-                  try {
-                    await createOffer({
-                      variables: {
-                        input: {
-                          applicationId: application.id,
-                          baseSalary: Number(offerForm.baseSalary),
-                          salaryCurrency: offerForm.salaryCurrency,
-                          equivalentMonthlySalary:
-                            otherOnboardingCurrency(offerForm.salaryCurrency) &&
-                            offerForm.equivalentMonthlySalary.trim() !== ''
-                              ? Number(offerForm.equivalentMonthlySalary)
-                              : null,
-                          startDate: offerForm.startDate,
-                          probationDays:
-                            offerForm.probationDays === '' ? null : Number(offerForm.probationDays),
-                          noticePeriodDays:
-                            offerForm.noticePeriodDays === ''
-                              ? null
-                              : Number(offerForm.noticePeriodDays),
-                          employmentBasis: offerForm.employmentBasis,
-                          partTimeStartDate:
-                            offerForm.employmentBasis === 'partTime' && offerForm.partTimeStartDate
-                              ? offerForm.partTimeStartDate
-                              : null,
-                          partTimeEndDate:
-                            offerForm.employmentBasis === 'partTime' && offerForm.partTimeEndDate
-                              ? offerForm.partTimeEndDate
-                              : null,
-                          notes: offerForm.notes || null,
-                        },
-                      },
-                    });
-                    setOfferFormFor(null);
-                    setOfferForm({
-                      baseSalary: '',
-                      salaryCurrency: 'USD',
-                      equivalentMonthlySalary: '',
-                      startDate: '',
-                      probationDays: '90',
-                      noticePeriodDays: '30',
-                      employmentBasis: 'fullTime',
-                      partTimeStartDate: '',
-                      partTimeEndDate: '',
-                      notes: '',
-                    });
-                    await refetchOffers();
-                  } catch (caught) {
-                    setOfferError(
-                      caught instanceof Error ? caught.message : 'Could not create the offer',
-                    );
-                  }
+                // Errors surface on the form itself (it catches what this throws).
+                const submitOffer = async (values: OfferFormValues): Promise<void> => {
+                  await createOffer({
+                    variables: { input: { applicationId: application.id, ...values } },
+                  });
+                  setOfferFormFor(null);
+                  await refetchOffers();
                 };
 
                 const onOfferAction = async (
@@ -631,7 +605,7 @@ export const CandidatesPage = () => {
                         await loadDetail({ variables: { id: detail.id } });
                       }
                     }
-                    await refetchOffers();
+                    await Promise.all([refetchOffers(), refetchContracts()]);
                   } catch (caught) {
                     setOfferError(
                       caught instanceof Error ? caught.message : 'Could not update the offer',
@@ -766,7 +740,7 @@ export const CandidatesPage = () => {
                               }
                             />
                             <span className="employee-secondary">
-                              {offer.salaryCurrency} {offer.baseSalary.toLocaleString()} · starts{' '}
+                              {formatMoney(offer.baseSalary, offer.salaryCurrency)} a month · starts{' '}
                               {formatDate(offer.startDate)}
                             </span>
                             {offer.status === 'draft' ? (
@@ -811,204 +785,19 @@ export const CandidatesPage = () => {
                           </div>
                         ))}
 
+                      {offerError ? (
+                        <p className="auth-error" role="alert">
+                          {offerError}
+                        </p>
+                      ) : null}
+
                       {offerFormFor === application.id ? (
-                        <div className="field-group">
-                          <div className="field">
-                            <label htmlFor={`offer-salary-${application.id}`}>Base salary</label>
-                            <input
-                              id={`offer-salary-${application.id}`}
-                              inputMode="decimal"
-                              min={1}
-                              name={`offer-salary-${application.id}`}
-                              type="number"
-                              value={offerForm.baseSalary}
-                              onChange={(event) =>
-                                setOfferForm((current) => ({
-                                  ...current,
-                                  baseSalary: event.target.value,
-                                }))
-                              }
-                            />
-                          </div>
-                          <div className="field">
-                            <label htmlFor={`offer-currency-${application.id}`}>Currency</label>
-                            <input
-                              id={`offer-currency-${application.id}`}
-                              autoComplete="off"
-                              maxLength={3}
-                              name={`offer-currency-${application.id}`}
-                              spellCheck={false}
-                              value={offerForm.salaryCurrency}
-                              onChange={(event) =>
-                                setOfferForm((current) => ({
-                                  ...current,
-                                  salaryCurrency: event.target.value.toUpperCase(),
-                                }))
-                              }
-                            />
-                          </div>
-                          {otherOnboardingCurrency(offerForm.salaryCurrency) ? (
-                            <div className="field">
-                              <label htmlFor={`offer-equivalent-${application.id}`}>
-                                Monthly salary in{' '}
-                                {otherOnboardingCurrency(offerForm.salaryCurrency)}
-                              </label>
-                              <input
-                                id={`offer-equivalent-${application.id}`}
-                                aria-describedby={`offer-equivalent-hint-${application.id}`}
-                                inputMode="decimal"
-                                min={1}
-                                name={`offer-equivalent-${application.id}`}
-                                type="number"
-                                value={offerForm.equivalentMonthlySalary}
-                                onChange={(event) =>
-                                  setOfferForm((current) => ({
-                                    ...current,
-                                    equivalentMonthlySalary: event.target.value,
-                                  }))
-                                }
-                              />
-                              <p
-                                className="field-hint"
-                                id={`offer-equivalent-hint-${application.id}`}
-                              >
-                                The onboarding letters need the salary in both USD and PKR.
-                              </p>
-                            </div>
-                          ) : null}
-                          <div className="field">
-                            <label htmlFor={`offer-start-${application.id}`}>Start date</label>
-                            <input
-                              id={`offer-start-${application.id}`}
-                              name={`offer-start-${application.id}`}
-                              type="date"
-                              value={offerForm.startDate}
-                              onChange={(event) =>
-                                setOfferForm((current) => ({
-                                  ...current,
-                                  startDate: event.target.value,
-                                }))
-                              }
-                            />
-                          </div>
-                          <div className="field">
-                            <label htmlFor={`offer-probation-${application.id}`}>
-                              Probation days
-                            </label>
-                            <input
-                              id={`offer-probation-${application.id}`}
-                              inputMode="numeric"
-                              min={0}
-                              name={`offer-probation-${application.id}`}
-                              type="number"
-                              value={offerForm.probationDays}
-                              onChange={(event) =>
-                                setOfferForm((current) => ({
-                                  ...current,
-                                  probationDays: event.target.value,
-                                }))
-                              }
-                            />
-                          </div>
-                          <div className="field">
-                            <label htmlFor={`offer-notice-${application.id}`}>Notice days</label>
-                            <input
-                              id={`offer-notice-${application.id}`}
-                              inputMode="numeric"
-                              min={0}
-                              name={`offer-notice-${application.id}`}
-                              type="number"
-                              value={offerForm.noticePeriodDays}
-                              onChange={(event) =>
-                                setOfferForm((current) => ({
-                                  ...current,
-                                  noticePeriodDays: event.target.value,
-                                }))
-                              }
-                            />
-                          </div>
-                          <div className="field">
-                            <label htmlFor={`offer-basis-${application.id}`}>Engagement</label>
-                            <select
-                              id={`offer-basis-${application.id}`}
-                              name={`offer-basis-${application.id}`}
-                              value={offerForm.employmentBasis}
-                              onChange={(event) =>
-                                setOfferForm((current) => ({
-                                  ...current,
-                                  employmentBasis: event.target.value,
-                                }))
-                              }
-                            >
-                              <option value="fullTime">Full-time</option>
-                              <option value="partTime">Part-time</option>
-                              <option value="intern">Internship</option>
-                            </select>
-                          </div>
-                          {offerForm.employmentBasis === 'partTime' ? (
-                            <>
-                              <div className="field">
-                                <label htmlFor={`offer-pt-start-${application.id}`}>
-                                  Part-time from
-                                </label>
-                                <input
-                                  id={`offer-pt-start-${application.id}`}
-                                  name={`offer-pt-start-${application.id}`}
-                                  type="date"
-                                  value={offerForm.partTimeStartDate}
-                                  onChange={(event) =>
-                                    setOfferForm((current) => ({
-                                      ...current,
-                                      partTimeStartDate: event.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                              <div className="field">
-                                <label htmlFor={`offer-pt-end-${application.id}`}>
-                                  Part-time until
-                                </label>
-                                <input
-                                  id={`offer-pt-end-${application.id}`}
-                                  name={`offer-pt-end-${application.id}`}
-                                  type="date"
-                                  value={offerForm.partTimeEndDate}
-                                  onChange={(event) =>
-                                    setOfferForm((current) => ({
-                                      ...current,
-                                      partTimeEndDate: event.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
-                            </>
-                          ) : null}
-                          {offerError ? (
-                            <p className="auth-error" role="alert">
-                              {offerError}
-                            </p>
-                          ) : null}
-                          <div className="record-inline-actions">
-                            <button
-                              className="button button-primary"
-                              disabled={creatingOffer}
-                              onClick={() => void submitOffer(application)}
-                              type="button"
-                            >
-                              {creatingOffer ? 'Creating…' : 'Create offer'}
-                            </button>
-                            <button
-                              className="button button-secondary"
-                              onClick={() => {
-                                setOfferFormFor(null);
-                                setOfferError(null);
-                              }}
-                              type="button"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </div>
+                        <OfferForm
+                          idPrefix={application.id}
+                          submitting={creatingOffer}
+                          onCancel={() => setOfferFormFor(null)}
+                          onSubmit={submitOffer}
+                        />
                       ) : (
                         <button
                           className="button button-secondary"

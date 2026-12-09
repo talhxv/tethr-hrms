@@ -17,6 +17,7 @@ import type { FormsService } from '../forms/forms.service';
 import type { OrganizationService } from '../organization/organization.service';
 import type { OfferService } from '../recruitment/offer.service';
 
+import { toCaseView, toPreHireView } from './dto/onboarding.outputs';
 import type { OnboardingCase } from './entities/onboarding-case.entity';
 import type { OnboardingAutomationService } from './onboarding-automation.service';
 import type { PreHireInviteService } from './pre-hire-invite.service';
@@ -41,7 +42,7 @@ const baseCase = (overrides: Partial<OnboardingCase> = {}): OnboardingCase =>
     personalEmail: 'alex@example.com',
     jobTitle: 'Product Engineer',
     employerName: 'Acme Robotics',
-    annualSalary: '1800000.00',
+    monthlySalary: '150000.00',
     salaryCurrency: 'PKR',
     startDate: '2026-12-01',
     probationDays: 90,
@@ -56,6 +57,7 @@ const baseCase = (overrides: Partial<OnboardingCase> = {}): OnboardingCase =>
     formSubmissionId: null,
     formLinkSlug: null,
     formLinkExpiresAt: null,
+    contractSentAt: null,
     contractSignedAt: null,
     contractSignedName: null,
     activatedAt: null,
@@ -135,6 +137,16 @@ const build = (current: OnboardingCase | null, existingUser: Partial<User> | nul
     requestRun: jest.fn().mockResolvedValue({ id: 'run-1' }),
     recordBlockedRun: jest.fn().mockResolvedValue({ id: 'run-blocked' }),
   } as unknown as OnboardingAutomationService;
+  const forms = {
+    getSubmissionForProjection: jest.fn().mockResolvedValue({
+      submission: {
+        id: 'submission-1',
+        submittedAt: new Date('2026-12-09T10:00:00.000Z'),
+        metadata: { refId: 'employee-1' },
+        answers: {},
+      },
+    }),
+  };
   const service = new PreHireOnboardingService(
     cases,
     dataSource,
@@ -147,7 +159,7 @@ const build = (current: OnboardingCase | null, existingUser: Partial<User> | nul
     inviteTokens,
     offers,
     organizations,
-    {} as FormsService,
+    forms as unknown as FormsService,
     {} as EmployeeService,
     {
       getById: jest.fn().mockResolvedValue({ employeeNumber: 'TTR-045' }),
@@ -190,7 +202,7 @@ describe('PreHireOnboardingService', () => {
       offer: {
         id: 'offer-1',
         applicationId: 'application-1',
-        baseSalary: '1800000.00',
+        baseSalary: '150000.00',
         salaryCurrency: 'PKR',
         equivalentMonthlySalary: '540.00',
         startDate: '2026-12-01',
@@ -265,20 +277,116 @@ describe('PreHireOnboardingService', () => {
     );
   });
 
-  it('only signs the contract after the form, once the contract exists', async () => {
+  it('only signs the contract after the form, once HR has sent it', async () => {
     const { service } = build(baseCase({ status: 'accepted', contractUrl: 'https://x.test/c' }));
     await expect(service.signContract('Alex Morgan')).rejects.toThrow(
       'Fill in the onboarding form first.',
     );
-    const ready = build(
+    const notSent = build(
       baseCase({
         status: 'accepted',
         formSubmittedAt: new Date(),
         contractUrl: 'https://x.test/c',
       }),
     );
+    await expect(notSent.service.signContract('Alex Morgan')).rejects.toThrow(
+      'Your contract is not ready yet.',
+    );
+    const ready = build(
+      baseCase({
+        status: 'accepted',
+        formSubmittedAt: new Date(),
+        contractUrl: 'https://x.test/c',
+        contractSentAt: new Date(),
+      }),
+    );
     await expect(ready.service.signContract('Alex Morgan')).resolves.toMatchObject({
       contractSignedName: 'Alex Morgan',
+    });
+  });
+
+  it('hides the contract from the candidate until HR sends it, but not from HR', () => {
+    const made = baseCase({
+      status: 'accepted',
+      contractUrl: 'https://x.test/c',
+      ndaUrl: 'https://x.test/n',
+    });
+    expect(toPreHireView(made)).toMatchObject({ contractUrl: null, ndaUrl: null });
+    expect(
+      toCaseView({
+        onboarding: made,
+        offerStatus: 'accepted',
+        employeeNumber: null,
+        runs: [],
+        invite: null,
+        automationReady: true,
+        inviteEmailAvailable: false,
+      }),
+    ).toMatchObject({ contractUrl: 'https://x.test/c', ndaUrl: 'https://x.test/n' });
+    const sent = { ...made, contractSentAt: new Date() } as OnboardingCase;
+    expect(toPreHireView(sent)).toMatchObject({
+      contractUrl: 'https://x.test/c',
+      ndaUrl: 'https://x.test/n',
+      monthlySalary: 150_000,
+      annualSalary: 1_800_000,
+    });
+  });
+
+  it('lets HR mark a made contract as sent, once', async () => {
+    const notMade = build(baseCase({ status: 'accepted' }));
+    await expect(notMade.service.markContractSent('offer-1')).rejects.toThrow(
+      'The contract is not made yet.',
+    );
+    const made = build(baseCase({ status: 'accepted', contractUrl: 'https://x.test/c' }));
+    const sent = await made.service.markContractSent('offer-1');
+    expect(sent.contractSentAt).toBeInstanceOf(Date);
+    const signed = build(
+      baseCase({
+        status: 'accepted',
+        contractUrl: 'https://x.test/c',
+        contractSignedAt: new Date(),
+      }),
+    );
+    await expect(signed.service.markContractSent('offer-1')).rejects.toThrow(
+      'already signed the contract',
+    );
+  });
+
+  it('makes the contract as soon as the details come in', async () => {
+    const accepted = baseCase({ status: 'accepted', employeeId: 'employee-1' as never });
+    const { service, automation, cases } = build(accepted);
+    await service.recordFormSubmission('submission-1' as never);
+    expect(cases.save).toHaveBeenCalledWith(
+      expect.objectContaining({ formSubmissionId: 'submission-1' }),
+    );
+    expect(automation.requestRun).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'case-1' }),
+      'contract',
+      null,
+    );
+  });
+
+  it('records why the contract could not start instead of sending it', async () => {
+    const accepted = baseCase({ status: 'accepted', employeeId: 'employee-1' as never });
+    const { service, automation } = build(accepted);
+    (automation.workflowBlocker as jest.Mock).mockResolvedValue('Add the monthly salary first.');
+    await service.recordFormSubmission('submission-1' as never);
+    expect(automation.requestRun).not.toHaveBeenCalled();
+    expect(automation.recordBlockedRun).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'case-1' }),
+      'contract',
+      null,
+      'Add the monthly salary first.',
+    );
+  });
+
+  it('keeps the offer’s own monthly figure in step with the salaries HR corrects', async () => {
+    const { service } = build(baseCase({ status: 'accepted', salaryCurrency: 'USD' }));
+    const saved = await service.setSalaries('offer-1', 2000, 560000);
+    expect(saved).toMatchObject({
+      monthlySalary: '2000.00',
+      monthlySalaryUsd: '2000.00',
+      monthlySalaryPkr: '560000.00',
     });
   });
 

@@ -6,7 +6,6 @@ export type PreHireOnboarding = {
   readonly candidateName: string;
   readonly employerName: string;
   readonly jobTitle: string;
-  readonly annualSalary: number;
   readonly monthlySalary: number;
   readonly salaryCurrency: string;
   readonly startDate: string;
@@ -15,6 +14,8 @@ export type PreHireOnboarding = {
   readonly respondedAt: string | null;
   readonly hasEmployeeRecord: boolean;
   readonly formSubmittedAt: string | null;
+  // When HR sent the contract; the portal shows it for signing only after.
+  readonly contractSentAt: string | null;
   readonly contractSignedAt: string | null;
   readonly activatedAt: string | null;
   readonly offerValidUntil: string;
@@ -23,7 +24,6 @@ export type PreHireOnboarding = {
   readonly partTimeEndDate: string | null;
   readonly offerLetterUrl: string | null;
   readonly contractUrl: string | null;
-  readonly ndaUrl: string | null;
 };
 
 export const stepLabels: Record<OnboardingAutomationStep, string> = {

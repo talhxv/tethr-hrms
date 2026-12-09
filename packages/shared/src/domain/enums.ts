@@ -260,10 +260,21 @@ export const ONBOARDING_CASE_STATUSES = [
 export type OnboardingCaseStatus = (typeof ONBOARDING_CASE_STATUSES)[number];
 
 // The document steps the external workflow (n8n) runs for a case. offer creates
-// a Gmail draft for HR to review and send; contract makes the contract, NDA and
+// a Gmail draft for HR to review and send; contract makes the contract and the
 // salary account letter. The portal invite is sent separately from the HRMS.
 export const ONBOARDING_AUTOMATION_STEPS = ['offer', 'contract'] as const;
 export type OnboardingAutomationStep = (typeof ONBOARDING_AUTOMATION_STEPS)[number];
+
+// The currencies an offer can be made in. The onboarding letters print the
+// monthly salary in both, so an offer in one also states the other.
+export const OFFER_CURRENCIES = ['USD', 'PKR'] as const;
+export type OfferCurrency = (typeof OFFER_CURRENCIES)[number];
+
+// The other of the two offer currencies, or null for any other code.
+export const otherOfferCurrency = (currency: string): OfferCurrency | null => {
+  const code = currency.trim().toUpperCase();
+  return code === 'USD' ? 'PKR' : code === 'PKR' ? 'USD' : null;
+};
 
 // queued: recorded, waiting for the outbox relay. delivered: the workflow
 // accepted the webhook. succeeded/failed: the workflow reported back (or the

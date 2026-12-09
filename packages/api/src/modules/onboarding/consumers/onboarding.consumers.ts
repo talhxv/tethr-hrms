@@ -52,7 +52,7 @@ export class OnboardingConsumers implements OnModuleInit {
     );
   }
 
-  // The contract, NDA and salary letter are ready: tell HR in Slack, with the
+  // The contract and salary letter are ready: tell HR in Slack, with the
   // links, so the HR manager can open and review them. Slack is an external
   // side effect, so delivery is at-least-once (a retry may post twice).
   private async notifyDocumentsReady(event: DomainEvent): Promise<void> {

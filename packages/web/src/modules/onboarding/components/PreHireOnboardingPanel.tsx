@@ -14,6 +14,7 @@ import {
   IconPencil,
   IconPlayerPlay,
   IconRefresh,
+  IconSend,
   IconUserCheck,
   IconX,
   type TablerIcon,
@@ -29,6 +30,7 @@ import {
   DEACTIVATE_PRE_HIRE_MUTATION,
   EMAIL_PRE_HIRE_INVITE_MUTATION,
   EXTEND_PRE_HIRE_OFFER_MUTATION,
+  MARK_ONBOARDING_CONTRACT_SENT_MUTATION,
   ONBOARDING_FOR_OFFER_QUERY,
   RUN_ONBOARDING_STEP_MUTATION,
   SET_ONBOARDING_DOCUMENT_MUTATION,
@@ -79,6 +81,12 @@ type HrCase = PreHireOnboarding & {
 const POLL_MS = 4000;
 const GMAIL_DRAFTS_URL = 'https://mail.google.com/mail/u/0/#drafts';
 
+// A new Gmail message to the hire, for HR to attach the contract to.
+const contractEmailUrl = (to: string, employerName: string): string =>
+  `https://mail.google.com/mail/u/0/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(
+    `Your employment contract with ${employerName}`,
+  )}`;
+
 const caseChip: Record<
   HrCase['status'],
   { readonly label: string; readonly color: MainColorName }
@@ -93,7 +101,7 @@ const caseChip: Record<
 
 const STEP_TITLES: Record<OnboardingAutomationStep, string> = {
   offer: 'Offer letter',
-  contract: 'Contract, NDA and salary letter',
+  contract: 'Contract and salary letter',
 };
 
 const RUN_TEXT: Record<RunStatus, string> = {
@@ -162,6 +170,9 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
   const [deactivate] = useMutation(DEACTIVATE_PRE_HIRE_MUTATION);
   const [emailInvite, { loading: emailingInvite }] = useMutation(EMAIL_PRE_HIRE_INVITE_MUTATION);
   const [setSalaries, { loading: savingSalaries }] = useMutation(SET_ONBOARDING_SALARIES_MUTATION);
+  const [markContractSent, { loading: markingSent }] = useMutation(
+    MARK_ONBOARDING_CONTRACT_SENT_MUTATION,
+  );
   const [salaryDraft, setSalaryDraft] = useState<{
     readonly usd: string;
     readonly pkr: string;
@@ -352,12 +363,42 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
       'Could not save the folder link.',
     );
 
+  const onMarkContractSent = () =>
+    void act(
+      async () => {
+        const confirmed = await confirm({
+          title: 'Mark the contract as sent?',
+          body: `Only continue once you have emailed the contract to ${onboarding.personalEmail}. ${name} can then sign it in their portal.`,
+          confirmLabel: 'Mark sent',
+        });
+        if (!confirmed) return false;
+        await markContractSent({ variables: { offerId } });
+        return true;
+      },
+      `Contract marked as sent. ${name} can sign it in their portal now.`,
+      'Could not mark the contract as sent.',
+    );
+
+  // Making them again replaces a contract HR may already have sent, so that
+  // case asks first: the new one has to be reviewed and sent again.
+  const onMakeContract = async (): Promise<void> => {
+    if (onboarding.contractSentAt) {
+      const confirmed = await confirm({
+        title: 'Make the documents again?',
+        body: `The new contract replaces the one you sent ${name}. Review it and send it again afterwards.`,
+        confirmLabel: 'Make again',
+      });
+      if (!confirmed) return;
+    }
+    run('contract', 'Contract and salary letter');
+  };
+
   const contractButton = (label: string, primary: boolean) => (
     <button
       className={primary ? 'button button-primary' : 'button button-secondary'}
       disabled={!onboarding.automationReady || !salariesSet || starting || running !== null}
       type="button"
-      onClick={() => run('contract', 'Contract, NDA and salary letter')}
+      onClick={() => void onMakeContract()}
     >
       {icon(IconPlayerPlay)}
       {label}
@@ -394,7 +435,11 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
       {
         label: 'Contract signed',
         done: onboarding.contractSignedAt !== null,
-        note: onboarding.contractSignedAt ? shortDate(onboarding.contractSignedAt) : null,
+        note: onboarding.contractSignedAt
+          ? shortDate(onboarding.contractSignedAt)
+          : onboarding.contractSentAt
+            ? `Sent ${shortDate(onboarding.contractSentAt)}`
+            : null,
       },
       {
         label: 'Employee',
@@ -457,7 +502,7 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
         title:
           running.step === 'offer'
             ? 'Drafting the offer letter…'
-            : 'Making the contract, NDA and salary letter…',
+            : 'Making the contract and salary letter…',
         body: 'The workflow is working on it. This usually takes under a minute; the documents appear below.',
       };
     }
@@ -605,26 +650,64 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
     }
     if (!onboarding.contractUrl) {
       return {
-        tone: 'action',
-        title: 'Make the contract, NDA and salary letter',
+        tone: contractRun?.status === 'failed' || !salariesSet ? 'problem' : 'action',
+        title:
+          contractRun?.status === 'failed'
+            ? 'The contract could not be made'
+            : 'Make the contract and salary letter',
         body: !onboarding.automationReady
           ? 'The workflow is not connected yet (Settings → Automations). Until then, make them by hand and put them in their Drive folder.'
           : !salariesSet
             ? 'Add the monthly salary in USD and PKR below first. The letters print both.'
             : contractRun?.status === 'failed'
-              ? `The last try failed: ${contractRun.message ?? 'no reason given'}. Fix that, then try again.`
-              : `${name}’s details are in. One click makes all three in their Drive folder and posts them in Slack for review.`,
+              ? `${contractRun.message ?? 'No reason given.'} Fix that, then try again.`
+              : `${name}’s details are in. The documents are made automatically; if they have not started, make them here. They go to Slack for review, not to ${name}.`,
         actions: contractButton(
           contractRun?.status === 'failed' ? 'Try again' : 'Make documents',
           true,
         ),
       };
     }
+    if (!onboarding.contractSentAt) {
+      return {
+        tone: 'action',
+        title: `Review and send ${name}’s contract`,
+        body: (
+          <>
+            Check the contract and salary letter below, then email the contract to{' '}
+            <strong>{onboarding.personalEmail}</strong> from Gmail. Mark it sent so {name} can sign
+            it in their portal. {name} cannot see it until then.
+          </>
+        ),
+        actions: (
+          <>
+            <button
+              className="button button-primary"
+              disabled={markingSent}
+              type="button"
+              onClick={onMarkContractSent}
+            >
+              {icon(IconSend)}
+              Mark contract sent
+            </button>
+            <a
+              className="button button-secondary"
+              href={contractEmailUrl(onboarding.personalEmail, onboarding.employerName)}
+              rel="noreferrer"
+              target="_blank"
+            >
+              {icon(IconMail)}
+              Write the email
+            </a>
+          </>
+        ),
+      };
+    }
     if (!onboarding.contractSignedAt) {
       return {
         tone: 'waiting',
-        title: `Review the documents, then wait for ${name} to sign`,
-        body: `The contract is in ${name}’s portal. Check the documents below before they sign.`,
+        title: `Waiting for ${name} to sign`,
+        body: `You sent the contract ${shortDate(onboarding.contractSentAt)}. ${name} signs it in their portal.`,
       };
     }
     return {
@@ -659,11 +742,16 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
   const contractBusy = contractRun !== null && inFlight(contractRun);
   const contract: DocumentState = onboarding.contractSignedAt
     ? { text: `Signed ${shortDate(onboarding.contractSignedAt)}`, tone: 'done' }
-    : onboarding.contractUrl
-      ? { text: 'Waiting for their signature', tone: 'done' }
-      : contractBusy
-        ? { text: 'Being made…', tone: 'busy' }
-        : { text: 'Not made yet', tone: 'waiting' };
+    : contractBusy
+      ? { text: 'Being made…', tone: 'busy' }
+      : onboarding.contractUrl && onboarding.contractSentAt
+        ? {
+            text: `Sent ${shortDate(onboarding.contractSentAt)}, waiting for their signature`,
+            tone: 'done',
+          }
+        : onboarding.contractUrl
+          ? { text: 'Ready for you to review and send', tone: 'done' }
+          : { text: 'Not made yet', tone: 'waiting' };
   const salaryLetter: DocumentState = onboarding.salaryLetterUrl
     ? { text: 'Ready', tone: 'done' }
     : contractBusy
@@ -837,10 +925,7 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
                 </button>
               ) : null,
             )}
-            {documentRow('Contract and NDA', contract, [
-              { label: 'Contract', url: onboarding.contractUrl },
-              { label: 'NDA', url: onboarding.ndaUrl },
-            ])}
+            {documentRow('Contract', contract, [{ label: 'Open', url: onboarding.contractUrl }])}
             {documentRow('Salary account letter', salaryLetter, [
               { label: 'Open', url: onboarding.salaryLetterUrl },
             ])}

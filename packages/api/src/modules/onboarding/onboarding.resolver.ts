@@ -21,6 +21,7 @@ import {
   SetOnboardingSalariesInput,
 } from './dto/onboarding.inputs';
 import {
+  ContractToSendView,
   ExtendedOfferView,
   OnboardingAutomationRunView,
   OnboardingAutomationSettingsView,
@@ -62,6 +63,25 @@ export class OnboardingResolver {
   ): Promise<OnboardingCaseView | null> {
     const view = await this.onboarding.viewForOffer(offerId);
     return view ? toCaseView(view) : null;
+  }
+
+  // Hires whose contract is made and waiting for HR to review and send it.
+  @Query(() => [ContractToSendView])
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions(PERMISSIONS.candidateManage)
+  async contractsToSend(): Promise<ContractToSendView[]> {
+    return this.onboarding.contractsToSend();
+  }
+
+  // HR emailed the reviewed contract: it now appears in the hire's portal.
+  @Mutation(() => Boolean)
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions(PERMISSIONS.candidateManage)
+  async markOnboardingContractSent(
+    @Args('offerId', { type: () => ID }) offerId: string,
+  ): Promise<boolean> {
+    await this.onboarding.markContractSent(offerId);
+    return true;
   }
 
   @Mutation(() => OnboardingAutomationRunView)

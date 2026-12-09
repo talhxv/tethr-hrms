@@ -97,7 +97,7 @@ export const renderEmail = (
     case 'onboardingDocumentsReady':
       return {
         subject: `Documents ready for review: ${text(data, 'candidateName', 'a new hire')}`,
-        text: `The contract, NDA and salary letter for ${text(data, 'candidateName', 'a new hire')} are ready for HR review.`,
+        text: `The contract and salary letter for ${text(data, 'candidateName', 'a new hire')} are ready for HR review.`,
       };
     case 'leadCaptured':
       return {
@@ -152,10 +152,9 @@ export const renderSlack = (
       const lines = [
         `:page_facing_up: *Documents ready for review:* ${slackEscape(text(data, 'candidateName', 'a new hire'))}, ${slackEscape(text(data, 'jobTitle', 'new role'))} at ${slackEscape(text(data, 'employerName', 'the employer'))}`,
         slackLink(data, 'contractUrl', 'Contract'),
-        slackLink(data, 'ndaUrl', 'NDA'),
         salaryLetter ?? `Salary account letter: not made${note === '' ? '' : ` (${note})`}`,
         slackLink(data, 'documentsFolderUrl', 'Open their Drive folder'),
-        'HR manager: please open each document, check it, and send it on.',
+        'HR manager: check each document, email the contract to the new hire, then click Mark contract sent on their onboarding in the HRMS. They can only sign it after that.',
       ];
       return lines.filter((line): line is string => line !== null).join('\n');
     }
