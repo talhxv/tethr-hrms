@@ -1,4 +1,12 @@
-:rocket: *Tethr HRMS release notes: v1.0.0 to v1.6.2*
+:rocket: *Tethr HRMS release notes: v1.0.0 to v1.7.0*
+
+*v1.7.0 · Monthly offers and contract review*
+• Offers are now a *monthly* salary, with USD or PKR picked from a list and the same salary in the other currency in one small box
+• A cleaner offer form: engagement is one switch, and probation and notice stay folded until you change them
+• The contract and salary letter are made automatically once a new hire sends their details, and Slack posts them for review
+• Nothing reaches the candidate until HR emails the contract and clicks *Mark contract sent*; only then can they sign it
+• The Candidates page lists every contract waiting to be reviewed and sent
+• No NDA in the onboarding flow anymore
 
 *v1.6.2 · Offer fix and safer deploys*
 • *Create offer* works again: an old copy of the app was removing offer fields from the live database; they're restored and protected

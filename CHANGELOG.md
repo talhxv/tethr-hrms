@@ -8,6 +8,7 @@ Major features and changes, newest first.
 
 | Version | Release |
 |---|---|
+| 1.7.0 | Monthly offers and contract review |
 | 1.6.2 | Offer fix and safer deploys |
 | 1.6.1 | Offer drafts and upload fixes |
 | 1.6.0 | Pre-hire onboarding |
@@ -28,7 +29,7 @@ Major features and changes, newest first.
 
 ---
 
-## Unreleased
+## 1.7.0: Monthly offers and contract review
 
 ### Added
 - The contract and salary account letter are made automatically as soon as a new hire sends their onboarding details. If something stops them, the reason shows on the candidate's onboarding with a **Try again** button.
@@ -41,13 +42,19 @@ Major features and changes, newest first.
 - The NDA is gone from the onboarding flow, Slack and the candidate portal, since no NDA is in use.
 - Making the documents again after sending them means sending the new contract again. A signed contract cannot be made again.
 
+### Fixed
+- Errors from **Mark sent**, **Withdraw** and the other offer buttons now show even when the new-offer form is closed.
+- While a candidate waits for their contract, their portal says it is being prepared and that HR will email it, instead of "Comes after your details".
+
 ### Upgrade notes
-- Run migration `1793800000000-MonthlyOfferSalaryAndContractSending`. It restates existing offers per month (÷ 12) and adds the "contract sent" date. Contracts already in a candidate's portal count as sent.
+- Run migration `1793800000000-MonthlyOfferSalaryAndContractSending` **before, or straight after, deploying the API**. Until it has run, the new API cannot read onboarding: the candidate panel shows "Preparing the offer draft…" instead of the steps, new offers do not open their onboarding, and submitted onboarding forms are not recorded. This happened on 9 Dec and was fixed by running the migration.
+- The migration restates existing offers per month (÷ 12) and adds the "contract sent" date. Contracts already in a candidate's portal count as sent. Production's one offer, the 8 Dec test hire, now reads USD 166.67 a month.
 - Deploy the API before the web app; the new web app asks for fields only the new API has.
 - The n8n workflow needs no change.
 
 ### Known issues
 - Closing a candidate's onboarding does not withdraw the offer behind it. A new offer for the same application is then refused with "offer active for this application", and nothing in the app clears it (QA-008, Linear TET-311).
+- On a phone, the candidate side panel is wider than the screen.
 
 ### Operations notes
 - The onboarding workflow has run live through n8n. On 8 Dec the offer step, Mark sent, the candidate's acceptance, the automatic employee record and the onboarding form all worked. The contract step is waiting on the automations team (Linear TET-312).
