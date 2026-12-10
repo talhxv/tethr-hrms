@@ -194,7 +194,10 @@ export const PreHirePortalPage = () => {
   // The intro plays once per hire on this device, and only while onboarding is open.
   useEffect(() => {
     if (onboarding === null || showIntro !== null) return;
-    const open = onboarding.status === 'invited' || onboarding.status === 'accepted';
+    const open =
+      onboarding.status === 'offerDraft' ||
+      onboarding.status === 'invited' ||
+      onboarding.status === 'accepted';
     setShowIntro(open && !introSeen(onboarding.id));
   }, [onboarding, showIntro]);
 

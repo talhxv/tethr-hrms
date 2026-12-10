@@ -209,6 +209,40 @@ describe('OfferService', () => {
     ).rejects.toThrow('already has an active offer');
   });
 
+  it('refuses a new offer once the application has an accepted one', async () => {
+    const { service, publisher } = buildService({ offers: [{ status: 'accepted' } as Offer] });
+
+    await expect(
+      service.createOffer({
+        applicationId: 'application-1',
+        baseSalary: 1800,
+        salaryCurrency: 'USD',
+        startDate: '2026-12-15',
+      }),
+    ).rejects.toThrow('already accepted an offer');
+    expect(publisher.publishWithin).not.toHaveBeenCalled();
+  });
+
+  it('announces a withdrawn offer so onboarding can close the candidate’s portal', async () => {
+    const { service, manager, publisher } = buildService({ offer: { status: 'draft' } });
+    (manager.findOne as jest.Mock).mockImplementation((entity: unknown) =>
+      Promise.resolve(
+        entity === Offer
+          ? { id: OFFER_ID, applicationId: 'application-1', status: 'draft' }
+          : entity === Application
+            ? { id: 'application-1', stage: 'interviewing', outcome: 'active' }
+            : null,
+      ),
+    );
+
+    await service.withdraw(OFFER_ID);
+
+    expect(publisher.publishWithin).toHaveBeenCalledWith(manager, {
+      name: 'offer.withdrawn',
+      payload: { offerId: OFFER_ID, applicationId: 'application-1', withdrawnByUserId: 'user-hr' },
+    });
+  });
+
   it('only sends a draft', async () => {
     const { service } = buildService({ offer: { status: 'accepted' } });
 

@@ -90,6 +90,13 @@ export class OfferService {
     if (existing.some((offer) => offer.status === 'draft' || offer.status === 'sent')) {
       throw new ConflictError('This application already has an active offer');
     }
+    // An accepted offer is a hire: its onboarding carries on from that offer.
+    // A second one would open a second onboarding and send a second letter.
+    if (existing.some((offer) => offer.status === 'accepted')) {
+      throw new ConflictError(
+        'They have already accepted an offer for this application. Their onboarding carries on from that offer.',
+      );
+    }
     if (input.baseSalary <= 0) {
       throw new ValidationFailedError('Base salary must be positive');
     }
@@ -200,6 +207,15 @@ export class OfferService {
       const persisted = await manager.save(offer);
       // The company pulled the offer: the application ends rejected.
       await this.closeApplication(manager, persisted.applicationId, 'rejected');
+      // Onboarding closes the case and the candidate's portal login.
+      await this.publisher.publishWithin(manager, {
+        name: 'offer.withdrawn',
+        payload: {
+          offerId: persisted.id,
+          applicationId: toId<ApplicationId>(persisted.applicationId),
+          withdrawnByUserId: this.tenantContext.getUserId(),
+        },
+      });
       return persisted;
     });
     return this.compose(saved);

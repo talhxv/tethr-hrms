@@ -80,6 +80,7 @@ export const DOMAIN_EVENT_NAMES = [
   'hiringRequest.updated',
   'offer.created',
   'offer.sent',
+  'offer.withdrawn',
   'offer.accepted',
   'lead.captured',
   'lead.booked',
@@ -244,6 +245,14 @@ export type DomainEventPayloads = {
     readonly offerId: string;
     readonly applicationId: ApplicationId;
     readonly sentByUserId: UserId;
+  };
+  // HR pulled a draft or sent offer. Onboarding closes the case and switches
+  // off the candidate's portal login (it exists from the offer draft on, since
+  // the draft carries the portal link).
+  'offer.withdrawn': {
+    readonly offerId: string;
+    readonly applicationId: ApplicationId;
+    readonly withdrawnByUserId: UserId | null;
   };
   // A visitor submitted the website's Book a call form. Carries what the team
   // alert names, so the consumer needs no second lookup.

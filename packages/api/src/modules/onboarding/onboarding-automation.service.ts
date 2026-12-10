@@ -27,6 +27,7 @@ import { OnboardingCase } from './entities/onboarding-case.entity';
 import {
   buildPayload,
   CALLBACK_PATH,
+  missingResult,
   type IntakeAnswers,
   type OnboardingAutomationCallback,
 } from './onboarding-automation.contract';
@@ -45,7 +46,21 @@ import { PreHireInviteService } from './pre-hire-invite.service';
 const IN_FLIGHT_WINDOW_MS = 30 * 60 * 1000;
 const NO_REPLY_MESSAGE =
   'No reply from the workflow within 30 minutes. Check the hr-alerts Slack channel, then run the step again or add the document by hand.';
+// Kept on a still-open run when a callback was refused, so the expiry can say
+// what the last reply got wrong.
+const REFUSED_PREFIX = 'Callback refused: ';
 const RUN_HISTORY_LIMIT = 20;
+
+export type CallbackOutcome =
+  | { readonly kind: 'unknownRun' }
+  // The callback could not be used; the run stays open for a corrected one.
+  | { readonly kind: 'refused'; readonly runId: string; readonly message: string }
+  | {
+      readonly kind: 'recorded';
+      readonly runId: string;
+      readonly step: OnboardingAutomationStep;
+      readonly status: OnboardingAutomationRun['status'];
+    };
 
 export type OnboardingAutomationSettingsRecord = {
   readonly webhookUrl: string | null;
@@ -202,21 +217,22 @@ export class OnboardingAutomationService {
       return;
     }
 
-    const employee = onboarding.employeeId
-      ? await this.directory.getById(toId<EmployeeId>(onboarding.employeeId))
-      : null;
-    // The offer email carries the portal invite while the candidate has not
-    // set up their login yet.
+    const employee =
+      run.step === 'contract' && onboarding.employeeId
+        ? await this.directory.getById(toId<EmployeeId>(onboarding.employeeId))
+        : null;
+    // The offer email carries the portal link, so the candidate needs only
+    // that one email. None once they have set up their login.
     const invite =
       run.step === 'offer' &&
-      onboarding.status === 'invited' &&
+      (onboarding.status === 'offerDraft' || onboarding.status === 'invited') &&
       onboarding.userId !== null &&
       !onboarding.firstSignedInAt
         ? this.invites.linkFor(onboarding)
         : null;
     if (
       run.step === 'offer' &&
-      onboarding.status === 'invited' &&
+      (onboarding.status === 'offerDraft' || onboarding.status === 'invited') &&
       onboarding.inviteExpiresAt.getTime() <= Date.now()
     ) {
       await this.failRun(run, null, 'The offer has expired. Extend it first, then send it again.');
@@ -227,20 +243,20 @@ export class OnboardingAutomationService {
       await this.failRun(run, null, missingClientMessage(onboarding.employerName));
       return;
     }
-    const answers = await this.intakeAnswers(onboarding.formSubmissionId);
+    const answers =
+      run.step === 'contract' ? await this.intakeAnswers(onboarding.formSubmissionId) : null;
+    const publicApiUrl = this.config.get('PUBLIC_API_URL')?.replace(/\/+$/, '') ?? null;
 
     const payload = buildPayload({
       runId: run.id,
       step: run.step,
       requestedAt: run.createdAt,
-      requestedByUserId: run.triggeredByUserId,
-      employerOrganizationId: onboarding.organizationId,
       workflowClientId,
       onboarding,
-      employee: employee ? { id: employee.id, employeeNumber: employee.employeeNumber } : null,
+      employeeNumber: employee?.employeeNumber ?? null,
       answers,
-      invite,
-      publicApiUrl: this.config.get('PUBLIC_API_URL')?.replace(/\/+$/, '') ?? null,
+      portalInviteUrl: invite?.url ?? null,
+      callbackUrl: publicApiUrl ? `${publicApiUrl}${CALLBACK_PATH}` : null,
     });
 
     const result = await this.dispatcher.deliver({
@@ -262,81 +278,99 @@ export class OnboardingAutomationService {
 
   // The workflow reports back. Authenticated by the controller; the run id sets
   // the tenant. Idempotent: a repeated callback for a finished run changes
-  // nothing and answers with the current state.
-  async completeRun(callback: OnboardingAutomationCallback): Promise<{
-    readonly runId: string;
-    readonly step: OnboardingAutomationStep;
-    readonly status: OnboardingAutomationRun['status'];
-  } | null> {
+  // nothing and answers with the current state. A "worked" reply without the
+  // step's document is refused and leaves the run open, so a corrected
+  // callback still lands, instead of HR seeing success with nothing to open.
+  async completeRun(callback: OnboardingAutomationCallback): Promise<CallbackOutcome> {
     // The one unscoped read in this module: the callback arrives without a
     // session, so the run id (bearer-authenticated, a random UUID) is what
     // establishes the tenant. Everything after it runs scoped to that tenant.
     const located = await this.runs.unsafeRepository.findOne({
       where: { id: callback.runId } as FindOptionsWhere<OnboardingAutomationRun>,
     });
-    if (!located) return null;
+    if (!located) return { kind: 'unknownRun' };
     const organizationId: OrganizationId = located.organizationId;
 
-    return this.tenantContext.run({ organizationId, userId: null }, async () => {
-      const run = await this.runs.findById(located.id);
-      if (!run) return null;
-      if (run.status === 'succeeded' || run.status === 'failed') {
-        return { runId: run.id, step: run.step, status: run.status };
-      }
-      const onboarding = await this.cases.findById(run.caseId);
-      const completedAt = new Date();
-      const claimed = await this.dataSource.transaction(async (manager) => {
-        // Only the first callback for a run wins, so a repeated or concurrent
-        // one cannot announce the documents twice.
-        const update = await manager.update(
-          OnboardingAutomationRun,
-          { id: run.id, organizationId, status: In(['queued', 'delivered']) },
-          {
-            status: callback.status,
-            completedAt,
-            documentUrl: callback.documentUrl ?? run.documentUrl,
-            message: callback.message,
-          },
-        );
-        if (!update.affected) return false;
-        if (onboarding) {
-          // Whatever the workflow did file is kept, even when a later part of
-          // the step failed, so HR sees it instead of hunting in Drive.
-          applyDocuments(onboarding, run.step, callback);
-          await manager.save(onboarding);
-          if (callback.status === 'succeeded' && run.step === 'contract') {
-            await this.publisher.publishWithin(manager, {
-              name: 'onboarding.documentsReady',
-              payload: {
-                onboardingCaseId: toId<OnboardingCaseId>(onboarding.id),
-                onboardingAutomationRunId: toId<OnboardingAutomationRunId>(run.id),
-                candidateName: onboarding.candidateName,
-                employerName: onboarding.employerName,
-                jobTitle: onboarding.jobTitle,
-                contractUrl: onboarding.contractUrl,
-                ndaUrl: onboarding.ndaUrl,
-                salaryLetterUrl: onboarding.salaryLetterUrl,
-                documentsFolderUrl: onboarding.documentsFolderUrl,
-                note: callback.message,
-              },
-            });
-          }
+    return this.tenantContext.run(
+      { organizationId, userId: null },
+      async (): Promise<CallbackOutcome> => {
+        const run = await this.runs.findById(located.id);
+        if (!run) return { kind: 'unknownRun' };
+        if (run.status === 'succeeded' || run.status === 'failed') {
+          return { kind: 'recorded', runId: run.id, step: run.step, status: run.status };
         }
-        return true;
-      });
-      if (!claimed) {
-        const current = await this.runs.findById(run.id);
-        return { runId: run.id, step: run.step, status: current?.status ?? run.status };
-      }
-      run.status = callback.status;
-      await this.audit.record({
-        action: 'completeAutomation',
-        resourceType: 'onboarding_automation_run',
-        resourceId: run.id,
-        after: { caseId: run.caseId, step: run.step, status: run.status },
-      });
-      return { runId: run.id, step: run.step, status: run.status };
-    });
+        const refusal = missingResult(run.step, callback);
+        if (refusal) {
+          // Only on a run still waiting, so it can never overwrite a corrected
+          // callback that landed at the same moment.
+          await this.dataSource.manager.update(
+            OnboardingAutomationRun,
+            { id: run.id, organizationId, status: In(['queued', 'delivered']) },
+            { message: `${REFUSED_PREFIX}${refusal}` },
+          );
+          this.logger.warn(`Refused a callback for ${run.step} run ${run.id}: ${refusal}`);
+          return { kind: 'refused', runId: run.id, message: refusal };
+        }
+        const onboarding = await this.cases.findById(run.caseId);
+        const completedAt = new Date();
+        const claimed = await this.dataSource.transaction(async (manager) => {
+          // Only the first callback for a run wins, so a repeated or concurrent
+          // one cannot announce the documents twice.
+          const update = await manager.update(
+            OnboardingAutomationRun,
+            { id: run.id, organizationId, status: In(['queued', 'delivered']) },
+            {
+              status: callback.status,
+              completedAt,
+              documentUrl: callback.documentUrl ?? run.documentUrl,
+              message: callback.message,
+            },
+          );
+          if (!update.affected) return false;
+          if (onboarding) {
+            // Whatever the workflow did file is kept, even when a later part of
+            // the step failed, so HR sees it instead of hunting in Drive.
+            applyDocuments(onboarding, run.step, callback);
+            await manager.save(onboarding);
+            if (callback.status === 'succeeded' && run.step === 'contract') {
+              await this.publisher.publishWithin(manager, {
+                name: 'onboarding.documentsReady',
+                payload: {
+                  onboardingCaseId: toId<OnboardingCaseId>(onboarding.id),
+                  onboardingAutomationRunId: toId<OnboardingAutomationRunId>(run.id),
+                  candidateName: onboarding.candidateName,
+                  employerName: onboarding.employerName,
+                  jobTitle: onboarding.jobTitle,
+                  contractUrl: onboarding.contractUrl,
+                  ndaUrl: onboarding.ndaUrl,
+                  salaryLetterUrl: onboarding.salaryLetterUrl,
+                  documentsFolderUrl: onboarding.documentsFolderUrl,
+                  note: callback.message,
+                },
+              });
+            }
+          }
+          return true;
+        });
+        if (!claimed) {
+          const current = await this.runs.findById(run.id);
+          return {
+            kind: 'recorded',
+            runId: run.id,
+            step: run.step,
+            status: current?.status ?? run.status,
+          };
+        }
+        run.status = callback.status;
+        await this.audit.record({
+          action: 'completeAutomation',
+          resourceType: 'onboarding_automation_run',
+          resourceId: run.id,
+          after: { caseId: run.caseId, step: run.step, status: run.status },
+        });
+        return { kind: 'recorded', runId: run.id, step: run.step, status: run.status };
+      },
+    );
   }
 
   // ---- Settings (kept in the hiring workspace; caller is there) ----
@@ -445,7 +479,10 @@ export class OnboardingAutomationService {
       } as FindOptionsWhere<OnboardingAutomationRun>,
     });
     for (const run of silent) {
-      await this.failRun(run, run.responseStatus, NO_REPLY_MESSAGE);
+      const refused = run.message?.startsWith(REFUSED_PREFIX)
+        ? ` The last reply was refused: ${run.message.slice(REFUSED_PREFIX.length)}`
+        : '';
+      await this.failRun(run, run.responseStatus, `${NO_REPLY_MESSAGE}${refused}`);
     }
   }
 

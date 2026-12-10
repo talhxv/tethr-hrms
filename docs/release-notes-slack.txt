@@ -1,4 +1,11 @@
-:rocket: *Tethr HRMS release notes: v1.0.0 to v1.7.0*
+:rocket: *Tethr HRMS release notes: v1.0.0 to v1.8.0*
+
+*v1.8.0 · Portal link in the offer email*
+• The candidate's portal link now goes in the first offer email, so that's the only email they need
+• Opening the link counts the offer as sent, even before HR clicks *Mark sent*
+• Draft offers can be withdrawn, and withdrawing an offer closes the onboarding and the portal link
+• A second offer for someone who already accepted one is blocked
+• Cleaner data for the automations workflow, and a reply without the contract is refused instead of being marked done
 
 *v1.7.0 · Monthly offers and contract review*
 • Offers are now a *monthly* salary, with USD or PKR picked from a list and the same salary in the other currency in one small box

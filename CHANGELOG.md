@@ -8,6 +8,7 @@ Major features and changes, newest first.
 
 | Version | Release |
 |---|---|
+| 1.8.0 | Portal link in the offer email |
 | 1.7.0 | Monthly offers and contract review |
 | 1.6.2 | Offer fix and safer deploys |
 | 1.6.1 | Offer drafts and upload fixes |
@@ -28,6 +29,37 @@ Major features and changes, newest first.
 | 0.1.0 | Workspaces and clients |
 
 ---
+
+## 1.8.0: Portal link in the offer email
+
+### Added
+- **Withdraw** on draft offers. Withdrawing any offer now also closes the candidate's onboarding and switches off their portal link.
+
+### Changed
+- **Copy invite link** is now **Copy portal link**. It also shows on the offer step when the workflow is not connected, so HR can paste the link into their own offer email.
+- The candidate's portal link goes in the **first offer email**. Their portal login is made when the offer is created, so the offer draft carries the link and is the only email the candidate needs. Before, the candidate had to wait for a second email with the invite after HR clicked **Mark sent**.
+- If the candidate opens the portal link before HR clicks **Mark sent**, the offer counts as sent by itself.
+- After the offer is sent, the onboarding card waits for the candidate to open it, with **Copy portal link**, **Email the link again** and **Extend offer** as backups.
+- The workflow request is now **version 5**: each fact is sent once, in plain fields, and only on the step that uses it. The copies shaped like the old Notion page and Google Sheet (`data.properties`, `form`) are gone, and so are the NDA link, the yearly salary, the phone number, the bank name and the account number. The mapping from version 4 is in `docs/onboarding-automation.md`.
+- The workflow's contract reply carries both documents in one callback, and the contract link can be sent as `contractUrl` as well as `docUrl`.
+
+### Fixed
+- A second offer could be made for an application whose candidate had already accepted one, opening a second onboarding and sending a second letter. It is now refused, and **New offer** is hidden while the application has a draft, sent or accepted offer.
+- The offer step sent empty portal fields, because the login only existed after **Mark sent**.
+- A workflow reply that said "success" without the document was recorded as done, leaving the hire with no contract. It is now refused with `422`, naming the fields that did arrive; the run stays open for the corrected reply.
+
+### Upgrade notes
+- **Version 5 changes what the n8n workflow receives.** Redeploy the API only when the automations team has re-pointed their nodes (mapping table in `docs/onboarding-automation.md`), so both go live together. Until then production keeps sending version 4.
+- No migration. Deploy the API and the web app together: the web app works with either API, but a draft withdrawn before the new API is live does not close its onboarding.
+- Offers drafted before this release get their portal login when HR clicks **Mark sent**, as before.
+
+### Known issues
+- Closing a candidate's onboarding still does not withdraw the offer behind it (QA-008, Linear TET-311). Withdrawing the offer now closes the onboarding, which is the way round to use.
+- On a phone, the candidate side panel is wider than the screen.
+
+### Operations notes
+- On 9 Dec the workflow's first live contract reply used field names the HRMS did not know. It was recorded as succeeded with no documents. After this release, run **Make documents** again for that test hire.
+- A second offer was made in production on 9 Dec for the test hire who had already accepted. Withdraw that draft once the new API is live.
 
 ## 1.7.0: Monthly offers and contract review
 

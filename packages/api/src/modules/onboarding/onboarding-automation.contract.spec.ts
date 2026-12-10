@@ -7,6 +7,7 @@ import {
   buildPayload,
   isAuthorizedBearer,
   letterDate,
+  missingResult,
   parseCallback,
   signBody,
   splitName,
@@ -23,15 +24,12 @@ const source = (overrides: Partial<PayloadSource> = {}): PayloadSource => ({
   runId: RUN_ID,
   step: 'offer',
   requestedAt: new Date('2026-11-25T10:00:00.000Z'),
-  requestedByUserId: 'user-hr',
-  employerOrganizationId: 'org-employer',
   workflowClientId: 'workflow-client-acme',
   onboarding: {
     candidateName: 'Alex Morgan',
     personalEmail: 'alex@example.com',
     jobTitle: 'Product Engineer',
     employerName: 'Acme Robotics',
-    monthlySalary: '150000.00',
     salaryCurrency: 'PKR',
     monthlySalaryUsd: '540.00',
     monthlySalaryPkr: '150000.00',
@@ -42,34 +40,37 @@ const source = (overrides: Partial<PayloadSource> = {}): PayloadSource => ({
     partTimeStartDate: null,
     partTimeEndDate: null,
     inviteExpiresAt: new Date('2026-11-27T10:00:00.000Z'),
-    respondedAt: null,
-    status: 'invited',
-    offerLetterUrl: null,
-    offerDraftUrl: null,
-    contractUrl: null,
-    ndaUrl: null,
-    salaryLetterUrl: null,
-    documentsFolderUrl: 'https://drive.example.com/f/alex',
+    documentsFolderUrl: null,
   },
-  employee: null,
+  employeeNumber: null,
   answers: null,
-  invite: {
-    url: 'https://app.example.com/invite/abc',
-    expiresAt: new Date('2026-11-27T10:00:00.000Z'),
-  },
-  publicApiUrl: 'https://api.example.com',
+  portalInviteUrl: 'https://app.example.com/invite/abc',
+  callbackUrl: 'https://api.example.com/automations/onboarding/callback',
   ...overrides,
 });
 
+const ANSWERS = {
+  nationalId: '12345-1234567-1',
+  addressLine1: 'House 1, Street 2',
+  city: 'Lahore',
+  country: 'Pakistan',
+  phoneNumber: '+92 300 0000000',
+  bankName: 'Some Bank',
+  bankAccountNumber: '0000-1111',
+  hasBankAlHabibAccount: 'No',
+  bankBranchAddress: 'Main Boulevard, Lahore',
+  bankBranchCode: '0042',
+};
+
 describe('onboarding automation contract', () => {
-  it('builds the clean step payload', () => {
-    const payload = buildPayload(source());
-    expect(payload).toMatchObject({
-      version: 4,
-      event: 'onboarding.step.requested',
+  it('sends the offer step its facts once, with the portal link for the offer email', () => {
+    expect(buildPayload(source())).toEqual({
+      version: 5,
       runId: RUN_ID,
       step: 'offer',
-      employer: { organizationId: 'org-employer', name: 'Acme Robotics' },
+      requestedAt: '2026-11-25T10:00:00.000Z',
+      callbackUrl: 'https://api.example.com/automations/onboarding/callback',
+      employer: { name: 'Acme Robotics', clientId: 'workflow-client-acme' },
       candidate: {
         fullName: 'Alex Morgan',
         firstName: 'Alex',
@@ -77,84 +78,92 @@ describe('onboarding automation contract', () => {
         personalEmail: 'alex@example.com',
       },
       offer: {
-        employmentBasis: 'fullTime',
+        jobTitle: 'Product Engineer',
         employmentType: 'Full-Time',
         currency: 'PKR',
-        annualSalary: 1_800_000,
-        monthlySalary: 150_000,
         monthlySalaryUsd: 540,
         monthlySalaryPkr: 150_000,
+        startDate: '2026-12-01',
+        probationDays: 90,
+        noticePeriodDays: 30,
+        partTimeStartDate: null,
+        partTimeEndDate: null,
         validTill: 'November 27, 2026',
       },
-      portal: { inviteUrl: 'https://app.example.com/invite/abc' },
-      personal: null,
-      callback: { url: 'https://api.example.com/automations/onboarding/callback', method: 'POST' },
+      documentsFolderUrl: null,
+      portalInviteUrl: 'https://app.example.com/invite/abc',
     });
   });
 
-  it('also speaks the Notion page shape the existing workflow reads', () => {
-    const { data } = buildPayload(
+  it('sends the contract step the employee ID and the form answers, and no portal link', () => {
+    const payload = buildPayload(
       source({
         step: 'contract',
-        employee: { id: 'employee-1', employeeNumber: 'TTR-045' },
+        employeeNumber: 'TE-PWR-0013',
+        answers: ANSWERS,
         onboarding: {
           ...source().onboarding,
           salaryCurrency: 'USD',
-          monthlySalary: '1000.00',
           monthlySalaryUsd: '1000.00',
           monthlySalaryPkr: '280000.00',
           employmentBasis: 'partTime',
           partTimeStartDate: '2026-12-01',
           partTimeEndDate: '2027-02-28',
+          documentsFolderUrl: 'https://drive.example.com/f/alex',
         },
       }),
     );
-    expect(data.id).toBe(RUN_ID);
-    expect(data.properties).toMatchObject({
-      Status: { select: { name: 'Contract Letter - Review' } },
-      'Full Name': { title: [{ plain_text: 'Alex Morgan', text: { content: 'Alex Morgan' } }] },
-      'Role / Title': { rich_text: [{ plain_text: 'Product Engineer' }] },
-      'Personal Email': { email: 'alex@example.com' },
-      'Salary (USD)': { number: 1000 },
-      'Salary (PKR)': { number: 280_000 },
-      'Employment Type': { select: { name: 'Part-Time' } },
-      Client: { relation: [{ id: 'workflow-client-acme', name: 'Acme Robotics' }] },
-      'Alt-ID': { rich_text: [{ text: { content: 'TTR-045' } }] },
-      'Part Time Start Date': { date: { start: '2026-12-01' } },
-      'Part Time End Date': { date: { start: '2027-02-28' } },
-      'Docs Drive': { url: 'https://drive.example.com/f/alex' },
+    expect(payload).toMatchObject({
+      version: 5,
+      step: 'contract',
+      employeeNumber: 'TE-PWR-0013',
+      documentsFolderUrl: 'https://drive.example.com/f/alex',
+      offer: {
+        employmentType: 'Part-Time',
+        currency: 'USD',
+        monthlySalaryUsd: 1000,
+        monthlySalaryPkr: 280_000,
+        partTimeStartDate: '2026-12-01',
+        partTimeEndDate: '2027-02-28',
+      },
+      // Only what the letters print: no phone, bank name or account number.
+      personal: {
+        nationalId: '12345-1234567-1',
+        address: 'House 1, Street 2, Lahore, Pakistan',
+        city: 'Lahore',
+        hasBankAlHabibAccount: 'No',
+        bankBranchAddress: 'Main Boulevard, Lahore',
+        bankBranchCode: '0042',
+      },
     });
+    expect(Object.keys(payload)).not.toContain('portalInviteUrl');
+    expect(
+      Object.keys('personal' in payload && payload.personal ? payload.personal : {}),
+    ).toHaveLength(6);
   });
 
-  it('carries the onboarding-form answers under the Google Sheet column names', () => {
-    const payload = buildPayload(
-      source({
-        step: 'contract',
-        employee: { id: 'employee-1', employeeNumber: 'TTR-045' },
-        answers: {
-          nationalId: '12345-1234567-1',
-          addressLine1: 'House 1, Street 2',
-          city: 'Lahore',
-          country: 'Pakistan',
-          hasBankAlHabibAccount: 'No',
-          bankBranchAddress: 'Main Boulevard, Lahore',
-          bankBranchCode: '0042',
-        },
-      }),
-    );
-    expect(payload.form).toEqual({
-      'Employee ID': 'TTR-045',
-      'CNIC (Format: XXXXX-XXXXXXX-X)': '12345-1234567-1',
-      'Complete Home Address': 'House 1, Street 2, Lahore, Pakistan',
-      City: 'Lahore',
-      'Branch Address': 'Main Boulevard, Lahore',
-      'Branch Code': '0042',
-      'Do you have a Bank Al Habib account?': 'No',
-    });
-    expect(payload.personal).toMatchObject({
-      nationalId: '12345-1234567-1',
-      hasBankAlHabibAccount: 'No',
-    });
+  it('no longer sends the Notion-shaped copy or the dropped fields', () => {
+    for (const step of ['offer', 'contract'] as const) {
+      const body = JSON.stringify(buildPayload(source({ step, answers: ANSWERS })));
+      for (const gone of [
+        '"data"',
+        '"form"',
+        'properties',
+        'annualSalary',
+        '"monthlySalary"',
+        'ndaUrl',
+        'employmentBasis',
+        'validUntil',
+        'requestedByUserId',
+        'organizationId',
+        'stepLabel',
+        '"event"',
+        'bankAccountNumber',
+        'phone',
+      ]) {
+        expect(body).not.toContain(gone);
+      }
+    }
   });
 
   it('formats letter dates like the workflow did', () => {
@@ -195,6 +204,7 @@ describe('onboarding automation contract', () => {
         ndaUrl: null,
         salaryLetterUrl: null,
         documentsFolderUrl: 'https://drive.example.com/f',
+        receivedFields: ['runId', 'documentUrl', 'folderUrl', 'extra'],
       },
     });
     expect(parseCallback({ runId: 'nope' })).toMatchObject({ ok: false });
@@ -384,8 +394,49 @@ describe('the contract step makes both letters', () => {
         ndaUrl: 'https://x.test/n',
         salaryLetterUrl: 'https://x.test/s',
         documentsFolderUrl: 'https://x.test/f',
+        receivedFields: ['runId', 'success', 'docUrl', 'ndaUrl', 'salaryLetterUrl', 'folderUrl'],
       },
     });
+  });
+
+  it('takes the contract from contractUrl too', () => {
+    expect(
+      parseCallback({
+        runId: RUN_ID,
+        success: true,
+        contractUrl: 'https://x.test/c',
+        salaryLetterUrl: 'https://x.test/s',
+      }),
+    ).toMatchObject({
+      ok: true,
+      value: { documentUrl: 'https://x.test/c', salaryLetterUrl: 'https://x.test/s' },
+    });
+  });
+
+  it('refuses a "worked" reply that carries no document, naming what arrived', () => {
+    const empty = parseCallback({ runId: RUN_ID, success: true, contract: 'x', salary: 'y' });
+    if (!empty.ok) throw new Error('should parse');
+    expect(missingResult('contract', empty.value)).toBe(
+      'The workflow said the contract step worked but sent no link. Expected the contract link in contractUrl (or docUrl). Received: runId, success, contract, salary.',
+    );
+    const salaryOnly = parseCallback({
+      runId: RUN_ID,
+      success: true,
+      salaryLetterUrl: 'https://x.test/s',
+    });
+    if (!salaryOnly.ok) throw new Error('should parse');
+    expect(missingResult('contract', salaryOnly.value)).toMatch(/sent no link/);
+    const draftOnly = parseCallback({
+      runId: RUN_ID,
+      success: true,
+      gmailDraftUrl: 'https://mail.google.com/mail/u/0/#drafts/d',
+    });
+    if (!draftOnly.ok) throw new Error('should parse');
+    expect(missingResult('offer', draftOnly.value)).toBeNull();
+    // A reported failure needs no document.
+    const failed = parseCallback({ runId: RUN_ID, success: false, error: 'Template missing' });
+    if (!failed.ok) throw new Error('should parse');
+    expect(missingResult('contract', failed.value)).toBeNull();
   });
 
   it('returns the exact Gmail offer draft URL separately from the generated letter', () => {
@@ -406,7 +457,7 @@ describe('the contract step makes both letters', () => {
 
   it('has just the offer and contract steps', () => {
     expect(STEP_LABELS).toEqual({
-      offer: 'Offer letter and portal invite',
+      offer: 'Offer letter with the portal link',
       contract: 'Contract and salary account letter',
     });
   });

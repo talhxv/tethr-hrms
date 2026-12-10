@@ -8,6 +8,7 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
   BadRequestException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 
 import { ConfigService } from '../../core/config/config.service';
@@ -32,7 +33,12 @@ export class OnboardingAutomationController {
     // Typed as unknown so the global ValidationPipe leaves it alone; the body is
     // validated by the contract's own schema (which ignores extra fields).
     @Body() body: unknown,
-  ): Promise<{ readonly ok: true; readonly runId: string; readonly step: string; readonly status: string }> {
+  ): Promise<{
+    readonly ok: true;
+    readonly runId: string;
+    readonly step: string;
+    readonly status: string;
+  }> {
     const secret = this.config.get('ONBOARDING_AUTOMATION_SECRET');
     if (!secret) {
       throw new ServiceUnavailableException('Onboarding automation is not configured');
@@ -44,10 +50,15 @@ export class OnboardingAutomationController {
     if (!parsed.ok) {
       throw new BadRequestException(parsed.error);
     }
-    const result = await this.automation.completeRun(parsed.value);
-    if (!result) {
+    const outcome = await this.automation.completeRun(parsed.value);
+    if (outcome.kind === 'unknownRun') {
       throw new NotFoundException('Unknown automation run');
     }
-    return { ok: true, ...result };
+    // 422 so the workflow's HTTP node shows the reason; the run stays open
+    // for a corrected callback.
+    if (outcome.kind === 'refused') {
+      throw new UnprocessableEntityException(outcome.message);
+    }
+    return { ok: true, runId: outcome.runId, step: outcome.step, status: outcome.status };
   }
 }

@@ -9,9 +9,10 @@ import { TenantContextService } from '../../../core/tenancy/tenant-context.servi
 import { OnboardingAutomationService } from '../onboarding-automation.service';
 import { PreHireOnboardingService } from '../pre-hire-onboarding.service';
 
-// The event hooks of pre-hire onboarding. Offer creation opens a draft case and
-// asks n8n for a Gmail draft; offer.sent provisions candidate access only after
-// HR confirms the email went out. Each handler re-establishes the tenant from
+// The event hooks of pre-hire onboarding. Offer creation opens a draft case
+// with the candidate's portal login and asks n8n for a Gmail draft that carries
+// the portal link; offer.sent opens the offer for an answer; offer.withdrawn
+// closes the case and the login. Each handler re-establishes the tenant from
 // the event (the relay runs outside any request) and is idempotent on event id.
 @Injectable()
 export class OnboardingConsumers implements OnModuleInit {
@@ -32,6 +33,9 @@ export class OnboardingConsumers implements OnModuleInit {
     );
     this.eventBus.register('offer.sent', 'onboarding.prepare-portal', (event) =>
       this.offerWasSent(event),
+    );
+    this.eventBus.register('offer.withdrawn', 'onboarding.close-withdrawn', (event) =>
+      this.offerWasWithdrawn(event),
     );
     this.eventBus.register('onboarding.offerResponded', 'onboarding.settle-offer', (event) =>
       this.settleOffer(event),
@@ -66,30 +70,33 @@ export class OnboardingConsumers implements OnModuleInit {
     });
   }
 
-  // Offer created (hiring workspace) → open the offer-draft case and ask n8n to
-  // prepare the Gmail draft. No candidate portal login is provisioned yet.
+  // Offer created (hiring workspace) → open the offer-draft case with the
+  // candidate's portal login, and ask n8n to prepare the Gmail draft.
   private async openCase(event: DomainEvent): Promise<void> {
     if (event.name !== 'offer.created') return;
     const { offerId, createdByUserId } = event.payload;
     await this.idempotency.runOnce('onboarding.open-case', event, () =>
-      this.tenantContext.run({ organizationId: event.tenantId, userId: createdByUserId }, async () => {
-        try {
-          await this.onboarding.openFromOffer(offerId, createdByUserId);
-        } catch (error) {
-          // A login clash is a data problem for HR, not a retryable failure.
-          if (error instanceof ConflictError) {
-            this.logger.warn(`No pre-hire onboarding for offer ${offerId}: ${error.message}`);
-            return;
+      this.tenantContext.run(
+        { organizationId: event.tenantId, userId: createdByUserId },
+        async () => {
+          try {
+            await this.onboarding.openFromOffer(offerId, createdByUserId);
+          } catch (error) {
+            // A login clash is a data problem for HR, not a retryable failure.
+            if (error instanceof ConflictError) {
+              this.logger.warn(`No pre-hire onboarding for offer ${offerId}: ${error.message}`);
+              return;
+            }
+            throw error;
           }
-          throw error;
-        }
-      }),
+        },
+      ),
     );
   }
 
-  // Only after HR confirms the Gmail draft was sent does the restricted
-  // candidate portal login get provisioned. The safety open covers older
-  // offers whose creation event predates this consumer.
+  // HR confirmed the Gmail draft was sent: the offer is out for an answer. The
+  // safety open covers older offers whose creation event predates this
+  // consumer.
   private async offerWasSent(event: DomainEvent): Promise<void> {
     if (event.name !== 'offer.sent') return;
     const { offerId, sentByUserId } = event.payload;
@@ -98,6 +105,16 @@ export class OnboardingConsumers implements OnModuleInit {
         await this.onboarding.openFromOffer(offerId, sentByUserId);
         await this.onboarding.markOfferSent(offerId);
       }),
+    );
+  }
+
+  private async offerWasWithdrawn(event: DomainEvent): Promise<void> {
+    if (event.name !== 'offer.withdrawn') return;
+    const { offerId, withdrawnByUserId } = event.payload;
+    await this.idempotency.runOnce('onboarding.close-withdrawn', event, () =>
+      this.tenantContext.run({ organizationId: event.tenantId, userId: withdrawnByUserId }, () =>
+        this.onboarding.closeForWithdrawnOffer(offerId),
+      ),
     );
   }
 

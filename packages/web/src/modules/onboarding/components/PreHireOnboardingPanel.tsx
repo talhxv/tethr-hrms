@@ -268,7 +268,7 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
   const copyInvite = async (url: string): Promise<void> => {
     try {
       await navigator.clipboard.writeText(url);
-      setNotice('Invite link copied.');
+      setNotice('Portal link copied.');
     } catch {
       setError('Could not copy. Select the link and copy it by hand.');
     }
@@ -278,16 +278,16 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
     void act(
       async () => {
         const confirmed = await confirm({
-          title: `Email the portal invite to ${onboarding.candidateName}?`,
-          body: `Send it once the offer letter has gone out from Gmail. It goes to ${onboarding.personalEmail}.`,
-          confirmLabel: 'Email invite',
+          title: `Email ${onboarding.candidateName} their portal link again?`,
+          body: `The offer email already carried it. This sends it on its own to ${onboarding.personalEmail}.`,
+          confirmLabel: 'Email the link',
         });
         if (!confirmed) return false;
         await emailInvite({ variables: { offerId } });
         return true;
       },
-      `Portal invite emailed to ${onboarding.personalEmail}.`,
-      'Could not email the invite.',
+      `Portal link emailed to ${onboarding.personalEmail}.`,
+      'Could not email the link.',
     );
 
   const onExtend = () =>
@@ -295,7 +295,7 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
       () => extendOffer({ variables: { offerId } }),
       onboarding.firstSignedInAt
         ? 'Offer extended.'
-        : 'Offer extended with a new invite link. The old one no longer works.',
+        : `Offer extended with a new portal link. The one in the offer email no longer works, so send ${name} the new one.`,
       'Could not extend the offer.',
     );
 
@@ -518,7 +518,9 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
         return {
           tone: 'action',
           title: 'Review and send the offer email',
-          body: 'Open the Gmail draft, review it, and send it there. Then mark the offer as sent in the HRMS.',
+          body: onboarding.inviteUrl
+            ? `Open the Gmail draft, check it and send it. It carries ${name}’s portal link, so it is the only email they need. Then click Mark sent on the offer.`
+            : 'Open the Gmail draft, review it, and send it there. Then mark the offer as sent in the HRMS.',
           actions: (
             <a
               className="button button-primary"
@@ -539,7 +541,20 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
           : 'Offer automation is not ready',
         body: onboarding.automationReady
           ? 'The HRMS is asking the workflow to prepare a Gmail draft.'
-          : 'Connect the webhook and server secret in Settings → Automations to generate the draft.',
+          : onboarding.inviteUrl
+            ? `Connect the webhook and server secret in Settings → Automations to generate the draft. To send the offer yourself, put ${name}’s portal link in the email, then click Mark sent on the offer.`
+            : 'Connect the webhook and server secret in Settings → Automations to generate the draft.',
+        actions:
+          !onboarding.automationReady && onboarding.inviteUrl ? (
+            <button
+              className="button button-secondary"
+              type="button"
+              onClick={() => void copyInvite(onboarding.inviteUrl as string)}
+            >
+              {icon(IconCopy)}
+              Copy portal link
+            </button>
+          ) : undefined,
       };
     }
     if (onboarding.status === 'offerDraft') {
@@ -583,35 +598,33 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
         !onboarding.firstSignedInAt &&
         onboarding.inviteUrl
       ) {
+        // The offer email carried the portal link; these are for when it went
+        // astray.
         return {
-          tone: 'action',
-          title: `Send ${name} their portal invite`,
-          body: `Once the offer letter has gone out from Gmail, send the invite so ${name} can read and accept the offer. Valid until ${shortDateTime(onboarding.offerValidUntil)}.`,
+          tone: 'waiting',
+          title: `Waiting for ${name} to open the offer`,
+          body: `The offer email has ${name}’s portal link, valid until ${shortDateTime(onboarding.offerValidUntil)}. If they cannot find it, send the link again.`,
           actions: (
             <>
+              <button
+                className="button button-secondary"
+                type="button"
+                onClick={() => void copyInvite(onboarding.inviteUrl as string)}
+              >
+                {icon(IconCopy)}
+                Copy portal link
+              </button>
               {onboarding.inviteEmailAvailable ? (
                 <button
-                  className="button button-primary"
+                  className="button button-secondary"
                   disabled={emailingInvite}
                   type="button"
                   onClick={onEmailInvite}
                 >
                   {icon(IconMail)}
-                  Email invite
+                  Email the link again
                 </button>
               ) : null}
-              <button
-                className={
-                  onboarding.inviteEmailAvailable
-                    ? 'button button-secondary'
-                    : 'button button-primary'
-                }
-                type="button"
-                onClick={() => void copyInvite(onboarding.inviteUrl as string)}
-              >
-                {icon(IconCopy)}
-                Copy invite link
-              </button>
               <button
                 className="button button-secondary"
                 disabled={extending}

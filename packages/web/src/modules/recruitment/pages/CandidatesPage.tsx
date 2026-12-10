@@ -568,7 +568,10 @@ export const CandidatesPage = () => {
                   if (action === 'withdraw') {
                     const confirmed = await confirm({
                       title: 'Withdraw this offer?',
-                      body: 'The candidate will see the offer as withdrawn.',
+                      body:
+                        offer.status === 'draft'
+                          ? 'Their portal link stops working. Delete the Gmail draft too if it is still there.'
+                          : 'Their portal link stops working and their onboarding closes.',
                       confirmLabel: 'Withdraw',
                       tone: 'danger',
                     });
@@ -586,7 +589,7 @@ export const CandidatesPage = () => {
                   if (action === 'send') {
                     const confirmed = await confirm({
                       title: 'Mark this offer as sent?',
-                      body: 'Only continue after you have opened and sent the Gmail draft. The HRMS will update the status; it will not send the email for you.',
+                      body: 'Only continue after you have opened and sent the Gmail draft. It already carries their portal link. The HRMS will update the status; it will not send the email for you.',
                       confirmLabel: 'Mark sent',
                     });
                     if (!confirmed) return;
@@ -744,13 +747,22 @@ export const CandidatesPage = () => {
                               {formatDate(offer.startDate)}
                             </span>
                             {offer.status === 'draft' ? (
-                              <button
-                                className="button button-secondary"
-                                onClick={() => void onOfferAction('send', offer)}
-                                type="button"
-                              >
-                                Mark sent
-                              </button>
+                              <>
+                                <button
+                                  className="button button-secondary"
+                                  onClick={() => void onOfferAction('send', offer)}
+                                  type="button"
+                                >
+                                  Mark sent
+                                </button>
+                                <button
+                                  className="button button-secondary"
+                                  onClick={() => void onOfferAction('withdraw', offer)}
+                                  type="button"
+                                >
+                                  Withdraw
+                                </button>
+                              </>
                             ) : null}
                             {offer.status === 'sent' ? (
                               <>
@@ -791,7 +803,13 @@ export const CandidatesPage = () => {
                         </p>
                       ) : null}
 
-                      {offerFormFor === application.id ? (
+                      {offers.some(
+                        (offer) =>
+                          offer.applicationId === application.id &&
+                          (offer.status === 'draft' ||
+                            offer.status === 'sent' ||
+                            offer.status === 'accepted'),
+                      ) ? null : offerFormFor === application.id ? (
                         <OfferForm
                           idPrefix={application.id}
                           submitting={creatingOffer}

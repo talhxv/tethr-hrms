@@ -112,6 +112,10 @@ const build = (current: OnboardingCase | null, existingUser: Partial<User> | nul
     getUserById: jest
       .fn()
       .mockResolvedValue({ id: CANDIDATE, email: 'alex@example.com', status: 'active' }),
+    setInitialPassword: jest
+      .fn()
+      .mockResolvedValue({ id: CANDIDATE, email: 'alex@example.com', status: 'active' }),
+    issueToken: jest.fn().mockReturnValue('session-token'),
   } as unknown as AuthService;
   const replaceSystemRole = jest.fn().mockResolvedValue(undefined);
   const assignSystemRole = jest.fn().mockResolvedValue(undefined);
@@ -125,6 +129,7 @@ const build = (current: OnboardingCase | null, existingUser: Partial<User> | nul
   } as unknown as AccountInviteTokenService;
   const offers = {
     getOfferRecord: jest.fn().mockResolvedValue({ posting: { sourceOrganizationId: EMPLOYER } }),
+    send: jest.fn().mockResolvedValue({ offer: { status: 'sent' } }),
   } as unknown as OfferService;
   const organizations = {
     getById: jest
@@ -227,7 +232,51 @@ describe('PreHireOnboardingService', () => {
     );
   });
 
-  it('creates the candidate portal only after HR marks the offer as sent', async () => {
+  it('makes the portal login with the offer draft, so the draft can carry the link', async () => {
+    const { service, offers, auth, assignSystemRole, automation } = build(null);
+    (offers.getOfferRecord as jest.Mock).mockResolvedValue({
+      candidate: { id: 'candidate-1', fullName: 'Alex Morgan', email: 'alex@example.com' },
+      posting: { title: 'Product Engineer', sourceOrganizationId: EMPLOYER },
+      offer: {
+        id: 'offer-1',
+        applicationId: 'application-1',
+        baseSalary: '150000.00',
+        salaryCurrency: 'PKR',
+        equivalentMonthlySalary: '540.00',
+        startDate: '2026-12-01',
+        probationDays: 90,
+        noticePeriodDays: 30,
+        employmentBasis: 'fullTime',
+        partTimeStartDate: null,
+        partTimeEndDate: null,
+      },
+    });
+
+    const created = await service.openFromOffer('offer-1', HR);
+
+    expect(created).toMatchObject({ status: 'offerDraft', userId: CANDIDATE });
+    expect(auth.createUser).toHaveBeenCalledWith(
+      expect.objectContaining({ email: 'alex@example.com', status: 'invited' }),
+    );
+    expect(assignSystemRole).toHaveBeenCalledWith(CANDIDATE, 'preHire');
+    // The offer step goes out with the login in place.
+    expect(automation.requestRun).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: CANDIDATE, status: 'offerDraft' }),
+      'offer',
+      HR,
+    );
+  });
+
+  it('opens the offer for an answer when HR marks it sent', async () => {
+    const { service, auth } = build(baseCase({ status: 'offerDraft', firstSignedInAt: null }));
+
+    const sent = await service.markOfferSent('offer-1');
+
+    expect(sent).toMatchObject({ status: 'invited', userId: CANDIDATE });
+    expect(auth.createUser).not.toHaveBeenCalled();
+  });
+
+  it('gives a draft opened before this change its portal login when HR marks it sent', async () => {
     const current = baseCase({ status: 'offerDraft', userId: null });
     const { service, cases, auth, assignSystemRole } = build(current);
 
@@ -239,6 +288,60 @@ describe('PreHireOnboardingService', () => {
     );
     expect(assignSystemRole).toHaveBeenCalledWith(CANDIDATE, 'preHire');
     expect(cases.save).toHaveBeenCalledWith(expect.objectContaining({ status: 'invited' }));
+  });
+
+  it('counts the offer as sent when the candidate opens its link before HR marks it', async () => {
+    const { service, offers, auth } = build(
+      baseCase({ status: 'offerDraft', firstSignedInAt: null }),
+    );
+
+    const session = await service.acceptInvite('token', 'a-long-password-1');
+
+    expect(offers.send).toHaveBeenCalledWith('offer-1');
+    expect(auth.setInitialPassword).toHaveBeenCalledWith(CANDIDATE, 'a-long-password-1');
+    expect(session.token).toBe('session-token');
+    const answered = await service.respond(true, 'Alex Morgan');
+    expect(answered.status).toBe('accepted');
+  });
+
+  it('turns the candidate away when the offer was withdrawn before they opened it', async () => {
+    const { service, offers, auth } = build(
+      baseCase({ status: 'offerDraft', firstSignedInAt: null }),
+    );
+    (offers.send as jest.Mock).mockRejectedValue(new Error('Only a draft offer can be sent'));
+    (offers.getOfferRecord as jest.Mock).mockResolvedValue({ offer: { status: 'withdrawn' } });
+
+    await expect(service.acceptInvite('token', 'a-long-password-1')).rejects.toThrow(
+      'no longer available',
+    );
+    expect(auth.setInitialPassword).not.toHaveBeenCalled();
+  });
+
+  it('closes the case and the login when the offer is withdrawn', async () => {
+    const draft = build(baseCase({ status: 'offerDraft' }));
+    await draft.service.closeForWithdrawnOffer('offer-1');
+    expect(draft.cases.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'deactivated',
+        deactivationReason: 'The offer was withdrawn',
+      }),
+    );
+    expect(draft.disableUser).toHaveBeenCalledWith(CANDIDATE);
+
+    const hired = build(baseCase({ status: 'accepted' }));
+    await hired.service.closeForWithdrawnOffer('offer-1');
+    expect(hired.cases.save).not.toHaveBeenCalled();
+    expect(hired.disableUser).not.toHaveBeenCalled();
+  });
+
+  it('can make the offer draft again before the offer is sent', async () => {
+    const { service, automation } = build(baseCase({ status: 'offerDraft' }));
+    await service.runStep('offer-1', 'offer');
+    expect(automation.requestRun).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'offerDraft' }),
+      'offer',
+      CANDIDATE,
+    );
   });
 
   it('accepts with the typed name and asks the hiring side to settle the offer', async () => {

@@ -83,10 +83,11 @@ const normalizeName = (value: string): string => value.trim().replace(/\s+/g, ' 
 // through the invite link.
 const placeholderPassword = (): string => randomBytes(24).toString('base64url');
 
-// Pre-hire onboarding: an offer draft is prepared → HR reviews and sends it →
-// the candidate gets a restricted portal login → accepts (the hire is settled
-// on the offer's issuer's behalf) → fills the onboarding form → signs the
-// contract → HR activates them into a full employee login. The case lives in
+// Pre-hire onboarding: an offer draft is prepared with the candidate's portal
+// link in it → HR reviews and sends it → the candidate opens the link, sets a
+// password and accepts (the hire is settled on the offer's issuer's behalf) →
+// fills the onboarding form → signs the contract → HR activates them into a
+// full employee login. The case lives in
 // the employer's workspace; HR reaches it from Tethr through platform scope.
 @Injectable()
 export class PreHireOnboardingService {
@@ -144,8 +145,6 @@ export class PreHireOnboardingService {
             applicationId: offer.applicationId,
             hiringOrganizationId,
             issuedByUserId: sentByUserId,
-            // Provision the restricted portal only after HR confirms the Gmail
-            // draft was sent. A draft can be edited, abandoned or withdrawn.
             userId: null,
             employeeId: null,
             candidateName: candidate.fullName.trim(),
@@ -170,57 +169,56 @@ export class PreHireOnboardingService {
             inviteExpiresAt: this.invites.newExpiry(),
           }),
         );
+        // The offer email carries the portal link, so the restricted login
+        // exists from the draft on. Nobody can use it without that link, and
+        // withdrawing the offer switches it off again.
+        const login = await this.preparePortalLogin(created);
         await this.audit.record({
           action: 'open',
           resourceType: 'onboarding_case',
-          resourceId: created.id,
-          after: { offerId, status: 'offerDraft' },
+          resourceId: login.id,
+          after: { offerId, status: 'offerDraft', userId: login.userId },
         });
         // With the workflow connected it makes the offer letter and saves the
         // email as a Gmail draft for HR to review and send. If something the
         // workflow needs is missing, the step is recorded as blocked with the
         // reason instead of being sent to stop half-way.
         if (await this.automation.isReadyFor(hiringOrganizationId)) {
-          const blocker = await this.automation.workflowBlocker(created, 'offer');
+          const blocker = await this.automation.workflowBlocker(login, 'offer');
           if (blocker) {
-            await this.automation.recordBlockedRun(created, 'offer', sentByUserId, blocker);
+            await this.automation.recordBlockedRun(login, 'offer', sentByUserId, blocker);
           } else {
-            await this.automation.requestRun(created, 'offer', sentByUserId);
+            await this.automation.requestRun(login, 'offer', sentByUserId);
           }
         }
-        return created;
+        return login;
       },
     );
   }
 
-  // Called by the offer.sent outbox consumer only after HR confirms the Gmail
-  // draft was sent. This is the first point at which a candidate portal login
-  // is needed. An email already tied to an employee is not given a second or
-  // more-privileged login; HR can still record their response manually.
+  // Called by the offer.sent outbox consumer once HR confirms the Gmail draft
+  // was sent (or the candidate opened its portal link first). The login was
+  // made with the draft; cases opened before that get it here.
   async markOfferSent(offerId: string): Promise<OnboardingCase> {
     this.requireUserId();
-    return this.inEmployer(offerId, 'prepare candidate access after offer sent', async (onboarding) => {
-      if (onboarding.status !== 'offerDraft') return onboarding;
+    return this.inEmployer(
+      offerId,
+      'prepare candidate access after offer sent',
+      async (onboarding) => {
+        if (onboarding.status !== 'offerDraft') return onboarding;
 
-      const user = await this.ensurePreHireLogin(onboarding.personalEmail);
-      if (user) {
-        await this.authorization.assignSystemRole(toId<UserId>(user.id), 'preHire');
-      } else {
-        this.logger.warn(
-          `Offer ${offerId} was sent, but ${onboarding.personalEmail} already has an employee login; no separate portal invite was created.`,
-        );
-      }
-      onboarding.userId = user ? toId<UserId>(user.id) : null;
-      onboarding.status = 'invited';
-      const saved = await this.cases.save(onboarding);
-      await this.audit.record({
-        action: 'inviteReady',
-        resourceType: 'onboarding_case',
-        resourceId: saved.id,
-        after: { offerId, userId: saved.userId },
-      });
-      return saved;
-    });
+        const prepared = onboarding.userId ? onboarding : await this.preparePortalLogin(onboarding);
+        prepared.status = 'invited';
+        const saved = await this.cases.save(prepared);
+        await this.audit.record({
+          action: 'inviteReady',
+          resourceType: 'onboarding_case',
+          resourceId: saved.id,
+          after: { offerId, userId: saved.userId },
+        });
+        return saved;
+      },
+    );
   }
 
   // ======== HR (Tethr workspace, candidate:manage) ========
@@ -243,8 +241,10 @@ export class PreHireOnboardingService {
           offerStatus,
           employeeNumber: employee?.employeeNumber ?? null,
           runs: await this.automation.listRuns(onboarding.id),
+          // The link the offer email carries, for HR to copy if the
+          // candidate lost it (or when HR writes the offer email by hand).
           invite:
-            onboarding.status === 'invited' &&
+            (onboarding.status === 'offerDraft' || onboarding.status === 'invited') &&
             onboarding.userId !== null &&
             !onboarding.firstSignedInAt
               ? this.invites.linkFor(onboarding)
@@ -395,9 +395,8 @@ export class PreHireOnboardingService {
     return result.sort((left, right) => left.candidateName.localeCompare(right.candidateName));
   }
 
-  // Emails the candidate their portal invite from the HRMS. The offer letter
-  // itself goes out from Gmail (the workflow only drafts it), so this is sent
-  // once HR has sent that draft.
+  // Emails the candidate their portal link again from the HRMS, for when the
+  // offer email went astray. The offer email itself already carries it.
   async emailPortalInvite(
     offerId: string,
   ): Promise<{ readonly sentTo: string; readonly expiresAt: Date }> {
@@ -525,7 +524,7 @@ export class PreHireOnboardingService {
   }
 
   async respond(accept: boolean, typedName: string): Promise<OnboardingCase> {
-    const onboarding = await this.mine();
+    const onboarding = await this.confirmOfferReceived(await this.mine());
     if (onboarding.status !== 'invited') {
       throw new ValidationFailedError('You have already answered this offer.');
     }
@@ -639,12 +638,13 @@ export class PreHireOnboardingService {
     return this.tenantContext.run(
       { organizationId: invite.organizationId, userId: invite.userId },
       async () => {
-        const { onboarding } = await this.resolveInvite(token);
-        if (onboarding.firstSignedInAt) {
+        const resolved = await this.resolveInvite(token);
+        if (resolved.onboarding.firstSignedInAt) {
           throw new ValidationFailedError(
             'Your login is already set up. Sign in with your email and password.',
           );
         }
+        const onboarding = await this.confirmOfferReceived(resolved.onboarding);
         const user = await this.auth.setInitialPassword(invite.userId, password);
         onboarding.firstSignedInAt = new Date();
         await this.cases.save(onboarding);
@@ -701,6 +701,28 @@ export class PreHireOnboardingService {
     }
   }
 
+  // offer.withdrawn (hiring workspace, as the person who withdrew it) → close
+  // the case and switch the portal login off. The login exists from the offer
+  // draft on, because the draft carries the portal link.
+  async closeForWithdrawnOffer(offerId: string): Promise<void> {
+    const record = await this.offers.getOfferRecord(offerId);
+    if (!record.posting) return;
+    await this.platformScope.switchTo(
+      {
+        organizationId: toId<OrganizationId>(record.posting.sourceOrganizationId),
+        purpose: 'withdrawn offer closes pre-hire onboarding',
+        resourceType: 'offer',
+        resourceId: offerId,
+      },
+      async () => {
+        const onboarding = await this.findByOffer(offerId);
+        if (!onboarding) return;
+        if (onboarding.status !== 'offerDraft' && onboarding.status !== 'invited') return;
+        await this.close(onboarding, 'deactivated', 'The offer was withdrawn');
+      },
+    );
+  }
+
   // offer.accepted → the hire exists: link the case and the login to it. Also
   // covers HR accepting on the candidate's behalf from the hiring board.
   async linkHiredEmployee(offerId: string, employeeId: EmployeeId): Promise<void> {
@@ -749,7 +771,8 @@ export class PreHireOnboardingService {
   // to the candidate. Anything that stops the step is recorded on the case as
   // a failed run with the reason, for HR to fix and start again by hand.
   private async startContract(onboarding: OnboardingCase): Promise<void> {
-    if (onboarding.status !== 'accepted' || !onboarding.employeeId || onboarding.contractUrl) return;
+    if (onboarding.status !== 'accepted' || !onboarding.employeeId || onboarding.contractUrl)
+      return;
     if (!(await this.automation.isReadyFor(onboarding.hiringOrganizationId))) return;
     try {
       await this.ensureEmployeeNumber(onboarding);
@@ -778,7 +801,9 @@ export class PreHireOnboardingService {
     step: OnboardingAutomationStep,
   ): Promise<void> {
     if (step === 'offer') {
-      if (onboarding.status !== 'invited') {
+      // A draft can be made again (say, after a failed run), and so can the
+      // letter of an offer that is out but not answered yet.
+      if (onboarding.status !== 'offerDraft' && onboarding.status !== 'invited') {
         throw new ValidationFailedError('The offer has already been answered.');
       }
       if (onboarding.inviteExpiresAt.getTime() <= Date.now()) {
@@ -864,6 +889,54 @@ export class PreHireOnboardingService {
         return { onboarding, user };
       },
     );
+  }
+
+  // The restricted portal login for the case. An email already tied to an
+  // employee gets no second, more-privileged login; HR records their answer
+  // from the offer instead.
+  private async preparePortalLogin(onboarding: OnboardingCase): Promise<OnboardingCase> {
+    const user = await this.ensurePreHireLogin(onboarding.personalEmail);
+    if (user) {
+      await this.authorization.assignSystemRole(toId<UserId>(user.id), 'preHire');
+    } else {
+      this.logger.warn(
+        `Offer ${onboarding.offerId}: ${onboarding.personalEmail} already has an employee login, so no portal login was made.`,
+      );
+    }
+    onboarding.userId = user ? toId<UserId>(user.id) : null;
+    return this.cases.save(onboarding);
+  }
+
+  // The candidate opened the offer email's portal link before HR clicked Mark
+  // sent: the email clearly went out, so the offer is recorded as sent now (on
+  // the behalf of the person who made it) and the candidate can answer it.
+  private async confirmOfferReceived(onboarding: OnboardingCase): Promise<OnboardingCase> {
+    if (onboarding.status !== 'offerDraft') return onboarding;
+    const offerStatus = await this.tenantContext.run(
+      { organizationId: onboarding.hiringOrganizationId, userId: onboarding.issuedByUserId },
+      async () => {
+        try {
+          return (await this.offers.send(onboarding.offerId)).offer.status;
+        } catch (error) {
+          // HR may have marked it sent at the same moment.
+          const record = await this.offers.getOfferRecord(onboarding.offerId).catch(() => null);
+          if (record) return record.offer.status;
+          throw error;
+        }
+      },
+    );
+    if (offerStatus !== 'sent') {
+      throw new ValidationFailedError('This offer is no longer available. Contact Tethr HR.');
+    }
+    onboarding.status = 'invited';
+    const saved = await this.cases.save(onboarding);
+    await this.audit.record({
+      action: 'offerReceived',
+      resourceType: 'onboarding_case',
+      resourceId: saved.id,
+      after: { offerId: saved.offerId },
+    });
+    return saved;
   }
 
   private async ensurePreHireLogin(email: string): Promise<User | null> {
