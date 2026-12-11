@@ -12,6 +12,7 @@ import { PositionModule } from '../position/position.module';
 
 import { AtsResolver } from './ats.resolver';
 import { AtsService } from './ats.service';
+import { CandidateDeletionService } from './candidate-deletion.service';
 import {
   APPLICATION_REPOSITORY,
   CANDIDATE_DOCUMENT_REPOSITORY,
@@ -89,6 +90,7 @@ import { ShortlistService } from './shortlist.service';
     RecruitmentResolver,
     AtsService,
     AtsResolver,
+    CandidateDeletionService,
     ShortlistService,
     ShortlistResolver,
     InterviewService,

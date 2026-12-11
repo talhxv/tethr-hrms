@@ -470,6 +470,39 @@ export class FormsService {
     return submission;
   }
 
+  // Published interface: remove the submissions of someone who is gone (a
+  // deleted candidate's application or onboarding form), with the upload
+  // tickets of the files they carried. Joins the caller's transaction and
+  // returns the files' storage keys; the caller removes those with
+  // `deleteStoredFiles` once its transaction has committed.
+  async deleteSubmissions(
+    submissionIds: readonly string[],
+    manager: EntityManager,
+  ): Promise<readonly string[]> {
+    if (submissionIds.length === 0) return [];
+    const organizationId = this.tenantContext.getOrganizationId();
+    const submissions = await manager.find(FormSubmission, {
+      where: submissionIds.map((id) => ({ id, organizationId })),
+    });
+    const storageKeys = submissions.flatMap((submission) =>
+      (submission.files ?? []).map((file) => file.storageKey),
+    );
+    for (const storageKey of storageKeys) {
+      await manager.delete(FormUploadTicket, { storageKey, organizationId });
+    }
+    for (const submission of submissions) {
+      await manager.delete(FormSubmission, { id: submission.id, organizationId });
+    }
+    return storageKeys;
+  }
+
+  // Best-effort: a file left behind is not worth failing a committed delete.
+  async deleteStoredFiles(storageKeys: readonly string[]): Promise<void> {
+    for (const storageKey of new Set(storageKeys)) {
+      await this.storage.deleteObject(storageKey).catch(() => undefined);
+    }
+  }
+
   private async getFields(formId: FormId): Promise<FormField[]> {
     return this.fields.find({ where: { formId }, order: { sortOrder: 'ASC' } });
   }

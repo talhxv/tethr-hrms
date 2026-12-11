@@ -20,6 +20,7 @@ import { Payslip } from './entities/payslip.entity';
 import { TaxSlabGroup, TaxSlab } from './entities/tax-slab.entity';
 import { EmployeeTerminatedFinalSettlementConsumer } from './final-settlement.consumer';
 import { FinalSettlementService } from './final-settlement.service';
+import { PayrollRemovalGuard } from './payroll-removal.guard';
 import { PayrollRunService } from './payroll-run.service';
 import {
   BenefitsChangedPayrollConsumer,
@@ -73,6 +74,7 @@ import { TaxSlabService } from './tax-slab.service';
     SalaryRevisedPayrollConsumer,
     TaxProfileChangedPayrollConsumer,
     BenefitsChangedPayrollConsumer,
+    PayrollRemovalGuard,
     provideTenantScopedRepository(PAYROLL_RUN_REPOSITORY, PayrollRun),
     provideTenantScopedRepository(PAYROLL_RUN_LINE_REPOSITORY, PayrollRunLine),
     provideTenantScopedRepository(PAYROLL_RUN_LINE_COMPONENT_REPOSITORY, PayrollRunLineComponent),

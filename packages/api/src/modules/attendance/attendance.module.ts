@@ -6,6 +6,7 @@ import { AuthzModule } from '../../core/authz/authz.module';
 import { provideTenantScopedRepository } from '../../core/tenancy/tenant-repository.provider';
 import { OrganizationModule } from '../organization/organization.module';
 
+import { AttendanceRemovalGuard } from './attendance-removal.guard';
 import { AttendanceResolver } from './attendance.resolver';
 import { AttendanceService } from './attendance.service';
 import {
@@ -29,6 +30,7 @@ import { TimesheetService } from './timesheet.service';
     AttendanceService,
     TimesheetService,
     AttendanceResolver,
+    AttendanceRemovalGuard,
     provideTenantScopedRepository(CLOCK_EVENT_REPOSITORY, ClockEvent),
     provideTenantScopedRepository(TIME_ENTRY_REPOSITORY, TimeEntry),
     provideTenantScopedRepository(TIMESHEET_REPOSITORY, Timesheet),

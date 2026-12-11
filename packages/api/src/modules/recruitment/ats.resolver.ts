@@ -1,5 +1,6 @@
 import {
   toId,
+  type CandidateId,
   type HiringRequestId,
   type JobEmploymentType,
   type JobPostingId,
@@ -15,6 +16,7 @@ import { PermissionsGuard } from '../../core/authz/permissions.guard';
 import { RequirePermissions } from '../../core/authz/require-permissions.decorator';
 
 import { AtsService, type JobPostingContent } from './ats.service';
+import { CandidateDeletionService } from './candidate-deletion.service';
 import { ApplicationView, CvParseView } from './dto/application.output';
 import {
   CreateCandidateInput,
@@ -23,7 +25,13 @@ import {
   UpdateApplicationInput,
   UpdateJobPostingInput,
 } from './dto/ats.inputs';
-import { CandidateDetailView, CandidateView, JobPostingView, PublishedPostingView } from './dto/candidate.output';
+import {
+  CandidateDetailView,
+  CandidateView,
+  DeletedCandidateView,
+  JobPostingView,
+  PublishedPostingView,
+} from './dto/candidate.output';
 import type { Application } from './entities/application.entity';
 import type { Candidate } from './entities/candidate.entity';
 import type { CvParse } from './entities/cv-parse.entity';
@@ -44,12 +52,28 @@ const toCvParseView = (parse: CvParse | undefined): CvParseView | null =>
 // The ATS operator surface: the candidate pool, applications and postings are
 // Tethr-only (candidate:read/candidate:manage never reach client roles). The
 // apply link carries the posting id as its signed context.
+const STAGE_ORDER = ['screening', 'shortlisted', 'interviewing', 'offer', 'hired'] as const;
+const stageRank = (stage: string): number => STAGE_ORDER.indexOf(stage as (typeof STAGE_ORDER)[number]);
+
 @Resolver(() => CandidateView)
 export class AtsResolver {
   constructor(
     private readonly ats: AtsService,
     private readonly formTokens: FormTokenService,
+    private readonly deletion: CandidateDeletionService,
   ) {}
+
+  // Removes the candidate and everything about them; an accepted offer's hire
+  // is undone too while it is unused (refused, with the reasons, otherwise).
+  @Mutation(() => DeletedCandidateView)
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions(PERMISSIONS.candidateDelete)
+  async deleteCandidate(
+    @Args('candidateId', { type: () => ID }) candidateId: string,
+  ): Promise<DeletedCandidateView> {
+    const deleted = await this.deletion.deleteCandidate(toId<CandidateId>(candidateId));
+    return { removedEmployeeNumbers: [...deleted.removedEmployeeNumbers] };
+  }
 
   @Query(() => [CandidateView])
   @UseGuards(PermissionsGuard)
@@ -60,10 +84,23 @@ export class AtsResolver {
       this.ats.listApplications(),
     ]);
     const counts = new Map<string, number>();
+    const stages = new Map<string, string>();
     for (const application of applications) {
       counts.set(application.candidateId, (counts.get(application.candidateId) ?? 0) + 1);
+      // A candidate can apply to several roles; the list shows the stage they
+      // have reached furthest, which is the one HR cares about.
+      const current = stages.get(application.candidateId);
+      if (current === undefined || stageRank(application.stage) > stageRank(current)) {
+        stages.set(application.candidateId, application.stage);
+      }
     }
-    return candidates.map((candidate) => this.toCandidateView(candidate, counts.get(candidate.id) ?? 0));
+    return candidates.map((candidate) =>
+      this.toCandidateView(
+        candidate,
+        counts.get(candidate.id) ?? 0,
+        stages.get(candidate.id) ?? null,
+      ),
+    );
   }
 
   @Query(() => CandidateDetailView)
@@ -72,8 +109,13 @@ export class AtsResolver {
   async candidate(@Args('id', { type: () => ID }) id: string): Promise<CandidateDetailView> {
     const candidate = await this.ats.getCandidate(toId(id));
     const applications = await this.ats.applicationsForCandidate(toId(candidate.id));
+    const furthest = applications.reduce<string | null>(
+      (best, application) =>
+        best === null || stageRank(application.stage) > stageRank(best) ? application.stage : best,
+      null,
+    );
     return {
-      ...this.toCandidateView(candidate, applications.length),
+      ...this.toCandidateView(candidate, applications.length, furthest),
       applications: await this.toApplicationViews(applications),
     };
   }
@@ -249,7 +291,7 @@ export class AtsResolver {
       portfolio: input.portfolio ?? null,
       source: 'manual',
     });
-    return this.toCandidateView(candidate, 0);
+    return this.toCandidateView(candidate, 0, null);
   }
 
   @Mutation(() => ApplicationView)
@@ -271,7 +313,11 @@ export class AtsResolver {
     return view;
   }
 
-  private toCandidateView(candidate: Candidate, applicationCount: number): CandidateView {
+  private toCandidateView(
+    candidate: Candidate,
+    applicationCount: number,
+    stage: string | null,
+  ): CandidateView {
     return {
       id: candidate.id,
       fullName: candidate.fullName,
@@ -282,6 +328,7 @@ export class AtsResolver {
       source: candidate.source,
       createdAt: candidate.createdAt.toISOString(),
       applicationCount,
+      stage,
     };
   }
 

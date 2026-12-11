@@ -8,13 +8,21 @@ import { OutboxMessage } from './outbox-message.entity';
 import { OutboxRelayRunner } from './outbox-relay.runner';
 import { OutboxRelay } from './outbox-relay.service';
 import { ProcessedEvent } from './processed-event.entity';
+import { RemovalGuards } from './removal-guards.service';
 
-// Global so any module can publish events and register idempotent consumers
-// without re-importing the plumbing.
+// Global so any module can publish events, register idempotent consumers and
+// register removal guards without re-importing the plumbing.
 @Global()
 @Module({
   imports: [TypeOrmModule.forFeature([OutboxMessage, ProcessedEvent])],
-  providers: [DomainEventPublisher, EventBus, IdempotencyService, OutboxRelay, OutboxRelayRunner],
-  exports: [DomainEventPublisher, EventBus, IdempotencyService],
+  providers: [
+    DomainEventPublisher,
+    EventBus,
+    IdempotencyService,
+    OutboxRelay,
+    OutboxRelayRunner,
+    RemovalGuards,
+  ],
+  exports: [DomainEventPublisher, EventBus, IdempotencyService, RemovalGuards],
 })
 export class EventsModule {}

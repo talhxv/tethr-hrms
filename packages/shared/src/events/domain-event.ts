@@ -16,6 +16,7 @@ import type {
   AssignmentId,
   BillingGroupId,
   BonusAwardId,
+  CandidateId,
   DocumentId,
   EmployeeAssessmentId,
   EmployeeDocumentLinkId,
@@ -55,6 +56,7 @@ export const DOMAIN_EVENT_NAMES = [
   'employee.created',
   'employee.updated',
   'employee.terminated',
+  'employee.removed',
   'employee.separationRecorded',
   'employee.personalDetailsUpdated',
   'employee.educationRecorded',
@@ -82,6 +84,7 @@ export const DOMAIN_EVENT_NAMES = [
   'offer.sent',
   'offer.withdrawn',
   'offer.accepted',
+  'candidate.deleted',
   'lead.captured',
   'lead.booked',
   'form.submitted',
@@ -113,6 +116,14 @@ export type DomainEventPayloads = {
   'employee.terminated': {
     readonly employeeId: EmployeeId;
     readonly effectiveDate: string;
+    readonly reason: string;
+  };
+  // A hire that never started was undone (its candidate was deleted): the
+  // employee record is gone. Modules drop what the hire created for them
+  // automatically (assignment, salary record, onboarding tasks, entitlements).
+  'employee.removed': {
+    readonly employeeId: EmployeeId;
+    readonly employeeNumber: string;
     readonly reason: string;
   };
   'employee.separationRecorded': {
@@ -284,6 +295,19 @@ export type DomainEventPayloads = {
     readonly currency: string;
     readonly effectiveDate: string;
     readonly acceptedByUserId: UserId | null;
+  };
+  // HR deleted a candidate. Recruitment already removed its own records (and
+  // undid an unused hire); each offer names the employer workspace its
+  // onboarding lives in, so onboarding can remove the cases, runs and portal
+  // logins without reading recruitment's tables.
+  'candidate.deleted': {
+    readonly candidateId: CandidateId;
+    readonly offers: readonly {
+      readonly offerId: string;
+      readonly employerOrganizationId: OrganizationId;
+      readonly hiredEmployeeId: EmployeeId | null;
+    }[];
+    readonly deletedByUserId: UserId | null;
   };
   'form.submitted': {
     readonly formId: FormId;

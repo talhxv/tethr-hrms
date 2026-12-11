@@ -24,6 +24,9 @@ export const PERMISSIONS = {
   // shortlist projection, never a general read).
   candidateRead: 'candidate:read',
   candidateManage: 'candidate:manage',
+  // Deleting a candidate removes their records and undoes an unused hire, so it
+  // is its own grant rather than part of managing candidates.
+  candidateDelete: 'candidate:delete',
   // Shortlists cross the portal line deliberately: the client reads only the
   // entries presented to them and records their verdict.
   shortlistRead: 'shortlist:read',

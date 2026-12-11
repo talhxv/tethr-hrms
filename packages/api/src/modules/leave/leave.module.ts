@@ -15,6 +15,7 @@ import { EmployeeLeaveEntitlement } from './entities/employee-leave-entitlement.
 import { EmployeeLeaveEntitlementService } from './employee-leave-entitlement.service';
 import { HolidayService } from './holiday.service';
 import { LeaveBalanceService } from './leave-balance.service';
+import { LeaveRemoval } from './leave-removal';
 import { LeaveRequestService } from './leave-request.service';
 import { LeaveTypeService } from './leave-type.service';
 import { LeaveResolver } from './leave.resolver';
@@ -40,6 +41,7 @@ import {
     HolidayService,
     LeaveRequestService,
     EmployeeLeaveEntitlementService,
+    LeaveRemoval,
     LeaveResolver,
     provideTenantScopedRepository(LEAVE_TYPE_REPOSITORY, LeaveType),
     provideTenantScopedRepository(LEAVE_BALANCE_REPOSITORY, LeaveBalance),

@@ -166,6 +166,23 @@ export class AuthorizationService {
     this.forgetAccess(organizationId, userId);
   }
 
+  // Takes one system role away from a login in the current workspace; its other
+  // roles stay. Idempotent.
+  async removeSystemRole(userId: UserId, roleKey: SystemRoleKey): Promise<void> {
+    const organizationId = this.tenantContext.getOrganizationId();
+    const role = await this.roles.findOne({ where: { organizationId, key: roleKey } });
+    if (!role) return;
+    this.forgetAccess(organizationId, userId);
+    await this.assignments.delete({ organizationId, userId, roleId: toId<RoleId>(role.id) });
+    this.forgetAccess(organizationId, userId);
+  }
+
+  // Whether the login holds any role at all in the current workspace.
+  async hasAnyRole(userId: UserId): Promise<boolean> {
+    const organizationId = this.tenantContext.getOrganizationId();
+    return (await this.assignments.count({ where: { organizationId, userId } })) > 0;
+  }
+
   async replaceSystemRole(userId: UserId, roleKey: SystemRoleKey): Promise<void> {
     const organizationId = this.tenantContext.getOrganizationId();
     const role = await this.ensureSystemRole(organizationId, roleKey);

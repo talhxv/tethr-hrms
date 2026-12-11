@@ -94,6 +94,26 @@ export class SupabaseStorageDriver implements StorageDriver {
     return typeof size === 'number' ? { sizeBytes: size } : null;
   }
 
+  // A missing object answers 400/404 depending on the endpoint version; both
+  // mean there is nothing left to delete.
+  async deleteObject(storageKey: string): Promise<void> {
+    const serviceKey = this.serviceKey();
+    const response = await fetch(`${this.baseUrl()}/object/${this.bucketPath(storageKey)}`, {
+      method: 'DELETE',
+      headers: { apikey: serviceKey, authorization: `Bearer ${serviceKey}` },
+      signal: AbortSignal.timeout(STORAGE_REQUEST_TIMEOUT_MS),
+    });
+    if (response.ok || response.status === 404 || response.status === 400) return;
+    const detail = await response.text().catch(() => '');
+    this.logger.error(
+      `Could not delete storage object (${response.status}): ${detail.slice(0, 500)}`,
+    );
+    throw new ValidationFailedError(
+      `Object storage could not delete the object (${reasonFor(response.status)})`,
+      { status: response.status },
+    );
+  }
+
   // Idempotent bucket provisioning. Runs once at startup (see StorageService);
   // a bucket that already exists is left untouched, so this is safe on every
   // deploy. Creating is opt-out so a fresh environment can never ship with a

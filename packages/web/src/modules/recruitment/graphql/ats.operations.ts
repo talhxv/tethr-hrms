@@ -25,6 +25,7 @@ export const CANDIDATES_QUERY = gql`
       source
       createdAt
       applicationCount
+      stage
     }
   }
 `;
@@ -185,6 +186,14 @@ export const WITHDRAW_OFFER_MUTATION = gql`
     withdrawOffer(input: $input) {
       id
       status
+    }
+  }
+`;
+
+export const DELETE_CANDIDATE_MUTATION = gql`
+  mutation DeleteCandidate($candidateId: ID!) {
+    deleteCandidate(candidateId: $candidateId) {
+      removedEmployeeNumbers
     }
   }
 `;

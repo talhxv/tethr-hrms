@@ -138,6 +138,13 @@ export class AuthService {
     return this.users.save(user);
   }
 
+  // Removes a login from the current workspace for good. Only for a login that
+  // holds no role here any more (a pre-hire portal login whose candidate was
+  // deleted); the caller checks that. Idempotent.
+  async deleteUser(userId: UserId): Promise<void> {
+    await this.users.delete({ id: userId } as FindOptionsWhere<User>);
+  }
+
   // One login by email in the current workspace (emails are unique per
   // workspace), or null.
   findUserByEmail(email: string): Promise<User | null> {

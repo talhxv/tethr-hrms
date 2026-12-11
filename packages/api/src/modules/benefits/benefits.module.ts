@@ -7,6 +7,7 @@ import { provideTenantScopedRepository } from '../../core/tenancy/tenant-reposit
 import { EmployeeModule } from '../employee';
 
 import { BenefitService } from './benefit.service';
+import { BenefitsRemovalGuard } from './benefits-removal.guard';
 import { EmployeeTerminatedBenefitsConsumer } from './benefits.consumer';
 import { BenefitsResolver } from './benefits.resolver';
 import { BENEFIT_ENROLLMENT_REPOSITORY, BENEFIT_PLAN_REPOSITORY } from './benefits.tokens';
@@ -24,6 +25,7 @@ import { BenefitPlan } from './entities/benefit-plan.entity';
     BenefitService,
     BenefitsResolver,
     EmployeeTerminatedBenefitsConsumer,
+    BenefitsRemovalGuard,
     provideTenantScopedRepository(BENEFIT_PLAN_REPOSITORY, BenefitPlan),
     provideTenantScopedRepository(BENEFIT_ENROLLMENT_REPOSITORY, BenefitEnrollment),
   ],

@@ -9,6 +9,7 @@ import { EmployeeModule } from '../../employee';
 import { FxModule } from '../fx/fx.module';
 import { PayrollModule } from '../payroll';
 
+import { BillingRemoval } from './billing-removal';
 import {
   EmployeeTerminatedBillingConsumer,
   PayrollFinalizedBillingConsumer,
@@ -57,6 +58,7 @@ import { InvoicePdfService } from './pdf/invoice-pdf.service';
     InvoicePdfService,
     PayrollFinalizedBillingConsumer,
     EmployeeTerminatedBillingConsumer,
+    BillingRemoval,
     BillingResolver,
     provideTenantScopedRepository(CLIENT_BILLING_CONFIG_REPOSITORY, ClientBillingConfig),
     provideTenantScopedRepository(BILLING_GROUP_REPOSITORY, BillingGroup),

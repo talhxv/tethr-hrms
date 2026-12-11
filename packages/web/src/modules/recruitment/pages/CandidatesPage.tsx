@@ -35,6 +35,7 @@ import { Tooltip } from '../../../components/tooltip/Tooltip';
 import { useListView } from '../../../components/view-bar/useListView';
 import { ViewBar } from '../../../components/view-bar/ViewBar';
 import { useTheme } from '../../../providers/theme/useTheme';
+import { useAuth } from '../../auth/hooks/useAuth';
 import { PreHireOnboardingPanel } from '../../onboarding/components/PreHireOnboardingPanel';
 import { CONTRACTS_TO_SEND_QUERY } from '../../onboarding/graphql/onboarding.operations';
 import { OfferForm, type OfferFormValues } from '../components/OfferForm';
@@ -45,6 +46,7 @@ import {
   CREATE_CANDIDATE_MUTATION,
   CREATE_OFFER_MUTATION,
   DECLINE_OFFER_MUTATION,
+  DELETE_CANDIDATE_MUTATION,
   OFFERS_QUERY,
   SEND_OFFER_MUTATION,
   UPDATE_APPLICATION_MUTATION,
@@ -61,6 +63,7 @@ type CandidateRecord = {
   readonly source: string;
   readonly createdAt: string;
   readonly applicationCount: number;
+  readonly stage: ApplicationStage | null;
 };
 
 type ApplicationRecord = {
@@ -115,12 +118,22 @@ type OfferRecord = {
   readonly notes: string | null;
 };
 
+// HR moves an application along this ladder; the labels are the words HR uses
+// out loud, not the stage keys the API stores.
 const stageLabels: Record<ApplicationStage, string> = {
-  screening: 'Screening',
+  screening: 'Candidate',
   shortlisted: 'Shortlisted',
-  interviewing: 'Interviewing',
+  interviewing: 'Interview',
   offer: 'Offer',
   hired: 'Hired',
+};
+
+const stageColors: Record<ApplicationStage, MainColorName> = {
+  screening: 'gray',
+  shortlisted: 'amber',
+  interviewing: 'sky',
+  offer: 'violet',
+  hired: 'green',
 };
 
 const outcomeColors: Record<ApplicationOutcome, MainColorName> = {
@@ -186,6 +199,17 @@ export const CandidatesPage = () => {
   const [acceptOffer, { loading: acceptingOffer }] = useMutation(ACCEPT_OFFER_MUTATION);
   const [withdrawOffer] = useMutation(WITHDRAW_OFFER_MUTATION);
   const [declineOffer] = useMutation(DECLINE_OFFER_MUTATION);
+  const [deleteCandidateMutation, { loading: deletingCandidate }] = useMutation<{
+    readonly deleteCandidate: { readonly removedEmployeeNumbers: readonly string[] };
+  }>(DELETE_CANDIDATE_MUTATION);
+  const { user } = useAuth();
+  // Same roles the API grants candidate:delete to.
+  const canDeleteCandidates =
+    user?.roleKeys?.includes('tethrAdmin') === true || user?.roleKeys?.includes('tethrHr') === true;
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deletedNotice, setDeletedNotice] = useState<string | null>(null);
+  const [statusSavingId, setStatusSavingId] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<{ id: string; message: string } | null>(null);
   const [offerFormFor, setOfferFormFor] = useState<string | null>(null);
   const [offerError, setOfferError] = useState<string | null>(null);
   const offers = offersData?.offers ?? [];
@@ -242,9 +266,24 @@ export const CandidatesPage = () => {
       ),
     },
     {
+      key: 'status',
+      header: 'Status',
+      width: '14%',
+      sortValue: (candidate) => (candidate.stage === null ? '' : stageLabels[candidate.stage]),
+      render: (candidate) =>
+        candidate.stage === null ? (
+          '—'
+        ) : (
+          <StatusChip
+            color={stageColors[candidate.stage]}
+            label={stageLabels[candidate.stage]}
+          />
+        ),
+    },
+    {
       key: 'phone',
       header: 'Phone',
-      width: '16%',
+      width: '14%',
       sortValue: (candidate) => candidate.phone ?? '',
       render: (candidate) => candidate.phone ?? '—',
     },
@@ -275,12 +314,50 @@ export const CandidatesPage = () => {
   const openCandidateById = (candidateId: string): void => {
     if (create.draft !== null) create.discard();
     setSelectedId(candidateId);
+    setDeleteError(null);
+    setDeletedNotice(null);
     void loadDetail({ variables: { id: candidateId } });
+  };
+
+  // Removes the candidate and everything about them. A hire that has not
+  // started is undone too; the API refuses (and says why) once anything has
+  // been recorded for them, such as check-ins, leave or a signed contract.
+  const deleteCandidate = async (candidate: CandidateDetail): Promise<void> => {
+    const hired = offers.some(
+      (offer) =>
+        offer.hiredEmployeeId !== null &&
+        candidate.applications.some((application) => application.id === offer.applicationId),
+    );
+    const confirmed = await confirm({
+      title: `Delete ${candidate.fullName}?`,
+      body: hired
+        ? 'This removes their applications, offers, onboarding, documents and portal login. They have accepted an offer, so their employee record and employee ID are removed too. That only works while they have not started: nothing recorded for them yet, such as check-ins, leave, payslips or a signed contract. This cannot be undone.'
+        : 'This removes their applications, offers, onboarding, documents and portal login. This cannot be undone.',
+      confirmLabel: 'Delete candidate',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    setDeleteError(null);
+    try {
+      const result = await deleteCandidateMutation({ variables: { candidateId: candidate.id } });
+      const removed = result.data?.deleteCandidate.removedEmployeeNumbers ?? [];
+      setSelectedId(null);
+      setDeletedNotice(
+        removed.length > 0
+          ? `${candidate.fullName} was deleted, and employee ID ${removed.join(', ')} is free again.`
+          : `${candidate.fullName} was deleted.`,
+      );
+      await Promise.all([refetch(), refetchOffers(), refetchContracts()]);
+    } catch (caught) {
+      setDeleteError(caught instanceof Error ? caught.message : 'Could not delete the candidate');
+    }
   };
   const openCandidate = (candidate: CandidateRecord): void => openCandidateById(candidate.id);
 
   const startCreate = (): void => {
     setSelectedId(null);
+    setDeletedNotice(null);
+    setDeleteError(null);
     create.start();
   };
 
@@ -307,6 +384,34 @@ export const CandidatesPage = () => {
     });
     if (detail) {
       await loadDetail({ variables: { id: detail.id } });
+    }
+  };
+
+  // The status dropdown saves on its own, so HR can move someone along without
+  // hunting for a Save button. Outcome and rating keep their own Save below.
+  const changeStage = async (
+    application: ApplicationRecord,
+    stage: ApplicationStage,
+  ): Promise<void> => {
+    setStatusSavingId(application.id);
+    setStatusError(null);
+    setApplicationDrafts((current) => ({
+      ...current,
+      [application.id]: { ...draftFor(application), stage },
+    }));
+    try {
+      await updateApplication({ variables: { input: { applicationId: application.id, stage } } });
+      if (detail) {
+        await loadDetail({ variables: { id: detail.id } });
+      }
+      await refetch();
+    } catch (caught) {
+      setStatusError({
+        id: application.id,
+        message: caught instanceof Error ? caught.message : 'Could not change the status',
+      });
+    } finally {
+      setStatusSavingId(null);
     }
   };
 
@@ -347,6 +452,12 @@ export const CandidatesPage = () => {
             </button>
           </div>
         </header>
+
+        {deletedNotice ? (
+          <p className="form-success" role="status">
+            {deletedNotice}
+          </p>
+        ) : null}
 
         {contractsToSend.length > 0 ? (
           <section aria-labelledby="contracts-to-send-title" className="contracts-to-send">
@@ -622,6 +733,10 @@ export const CandidatesPage = () => {
                       <div className="record-inline-actions">
                         <span className="employee-primary">{application.jobPostingTitle}</span>
                         <StatusChip
+                          color={stageColors[draft.stage]}
+                          label={stageLabels[draft.stage]}
+                        />
+                        <StatusChip
                           color={outcomeColors[draft.outcome]}
                           label={outcomeLabels[draft.outcome]}
                         />
@@ -652,19 +767,17 @@ export const CandidatesPage = () => {
                       ) : null}
                       <div className="field-group">
                         <div className="field">
-                          <label htmlFor={`stage-${application.id}`}>Stage</label>
+                          <label htmlFor={`status-${application.id}`}>Status</label>
                           <select
-                            id={`stage-${application.id}`}
-                            name={`stage-${application.id}`}
+                            id={`status-${application.id}`}
+                            name={`status-${application.id}`}
+                            disabled={statusSavingId === application.id}
                             value={draft.stage}
                             onChange={(event) =>
-                              setApplicationDrafts((current) => ({
-                                ...current,
-                                [application.id]: {
-                                  ...draft,
-                                  stage: event.target.value as ApplicationStage,
-                                },
-                              }))
+                              void changeStage(
+                                application,
+                                event.target.value as ApplicationStage,
+                              )
                             }
                           >
                             {APPLICATION_STAGES.map((stage) => (
@@ -673,7 +786,17 @@ export const CandidatesPage = () => {
                               </option>
                             ))}
                           </select>
+                          {statusSavingId === application.id ? (
+                            <span className="employee-secondary">Saving…</span>
+                          ) : null}
                         </div>
+                      </div>
+                      {statusError?.id === application.id ? (
+                        <p className="auth-error record-panel-error" role="alert">
+                          {statusError.message}
+                        </p>
+                      ) : null}
+                      <div className="field-group">
                         <div className="field">
                           <label htmlFor={`outcome-${application.id}`}>Outcome</label>
                           <select
@@ -836,6 +959,23 @@ export const CandidatesPage = () => {
                 <p className="table-empty">No applications yet.</p>
               ) : null}
             </div>
+            {canDeleteCandidates ? (
+              <div className="record-panel-actions">
+                <button
+                  className="button button-danger"
+                  disabled={deletingCandidate}
+                  onClick={() => void deleteCandidate(detail)}
+                  type="button"
+                >
+                  {deletingCandidate ? 'Deleting…' : 'Delete candidate'}
+                </button>
+              </div>
+            ) : null}
+            {deleteError ? (
+              <p className="auth-error record-panel-error" role="alert">
+                {deleteError}
+              </p>
+            ) : null}
           </section>
         ) : null}
       </SidePanel>

@@ -76,6 +76,7 @@ export const SYSTEM_ROLES: Readonly<Record<SystemRoleKey, SystemRoleDefinition>>
       PERMISSIONS.hiringRequestManage,
       PERMISSIONS.candidateRead,
       PERMISSIONS.candidateManage,
+      PERMISSIONS.candidateDelete,
       PERMISSIONS.shortlistRead,
       PERMISSIONS.formManage,
       PERMISSIONS.leadRead,

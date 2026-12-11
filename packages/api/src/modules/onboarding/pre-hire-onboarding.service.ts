@@ -723,6 +723,57 @@ export class PreHireOnboardingService {
     );
   }
 
+  // candidate.deleted (hiring workspace, as the person who deleted them) → the
+  // candidate is gone: remove each offer's case with its automation runs, the
+  // onboarding form they sent and their portal login. Each case lives in its
+  // employer's workspace, which the event names, so recruitment's tables are
+  // never read. Idempotent: a case already gone is skipped.
+  async removeForDeletedCandidate(
+    offers: readonly {
+      readonly offerId: string;
+      readonly employerOrganizationId: OrganizationId;
+      readonly hiredEmployeeId: EmployeeId | null;
+    }[],
+  ): Promise<void> {
+    for (const offer of offers) {
+      await this.platformScope.switchTo(
+        {
+          organizationId: offer.employerOrganizationId,
+          purpose: 'deleted candidate removes pre-hire onboarding',
+          resourceType: 'offer',
+          resourceId: offer.offerId,
+        },
+        async () => {
+          const organizationId = this.tenantContext.getOrganizationId();
+          const removed = await this.dataSource.transaction(async (manager) => {
+            const onboarding = await manager.findOne(OnboardingCase, {
+              where: { offerId: offer.offerId, organizationId } as FindOptionsWhere<OnboardingCase>,
+            });
+            if (!onboarding) return null;
+            await manager.delete(OnboardingAutomationRun, { caseId: onboarding.id, organizationId });
+            const storageKeys = onboarding.formSubmissionId
+              ? await this.forms.deleteSubmissions([onboarding.formSubmissionId], manager)
+              : [];
+            await manager.delete(OnboardingCase, { id: onboarding.id, organizationId });
+            await this.audit.record(
+              {
+                action: 'removeForDeletedCandidate',
+                resourceType: 'onboarding_case',
+                resourceId: onboarding.id,
+                before: { offerId: onboarding.offerId, status: onboarding.status },
+              },
+              manager,
+            );
+            return { userId: onboarding.userId, storageKeys };
+          });
+          if (!removed) return;
+          if (removed.userId) await this.removePortalLogin(removed.userId, offer.hiredEmployeeId);
+          await this.forms.deleteStoredFiles(removed.storageKeys);
+        },
+      );
+    }
+  }
+
   // offer.accepted → the hire exists: link the case and the login to it. Also
   // covers HR accepting on the candidate's behalf from the hiring board.
   async linkHiredEmployee(offerId: string, employeeId: EmployeeId): Promise<void> {
@@ -996,6 +1047,22 @@ export class PreHireOnboardingService {
 
   private findByOffer(offerId: string): Promise<OnboardingCase | null> {
     return this.cases.findOne({ where: { offerId } as FindOptionsWhere<OnboardingCase> });
+  }
+
+  // The portal login a deleted candidate used. The pre-hire role goes; so does
+  // the link to their removed employee record. The login itself goes only when
+  // it holds no other role here: an existing account that was reused for the
+  // portal (someone testing with their own email) keeps working.
+  private async removePortalLogin(userId: UserId, hiredEmployeeId: EmployeeId | null): Promise<void> {
+    await this.authorization.removeSystemRole(userId, 'preHire');
+    const user = await this.auth.getUserById(userId).catch(() => null);
+    if (!user) return;
+    if (hiredEmployeeId && user.employeeId === hiredEmployeeId) {
+      await this.auth.updateUserEmployeeLink(userId, null);
+    }
+    if (!(await this.authorization.hasAnyRole(userId))) {
+      await this.auth.deleteUser(userId);
+    }
   }
 
   private requireUserId(): UserId {

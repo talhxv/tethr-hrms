@@ -1,4 +1,4 @@
-import { stat } from 'node:fs/promises';
+import { rm, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 
 import { ForbiddenError } from '../../common/errors';
@@ -104,6 +104,10 @@ export class LocalStorageDriver implements StorageDriver {
       if ((error as { code?: string }).code === 'ENOENT') return null;
       throw error;
     }
+  }
+
+  async deleteObject(storageKey: string): Promise<void> {
+    await rm(resolveLocalStoragePath(storageKey), { force: true });
   }
 
   private secret(): string {

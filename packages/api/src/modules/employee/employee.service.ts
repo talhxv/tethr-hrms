@@ -16,12 +16,17 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { ConflictError, NotFoundError, ValidationFailedError } from '../../common/errors';
 import { AuditService } from '../../core/audit/audit.service';
 import { DomainEventPublisher } from '../../core/events/domain-event-publisher.service';
+import { RemovalGuards } from '../../core/events/removal-guards.service';
 import { TenantContextService } from '../../core/tenancy/tenant-context.service';
 import { TenantScopedRepository } from '../../core/tenancy/tenant-scoped.repository';
 
 import { EMPLOYEE_REPOSITORY } from './employee.tokens';
+import { EmployeeEducation } from './entities/employee-education.entity';
 import { EmployeeOffboardingTask } from './entities/employee-offboarding-task.entity';
+import { EmployeePersonalDetails } from './entities/employee-personal-details.entity';
+import { EmployeeProfile } from './entities/employee-profile.entity';
 import { EmployeeSeparation } from './entities/employee-separation.entity';
+import { EmployeeWorkHistory } from './entities/employee-work-history.entity';
 import { Employee } from './entities/employee.entity';
 
 const todayIso = (): IsoDate => new Date().toISOString().slice(0, 10);
@@ -92,7 +97,51 @@ export class EmployeeService {
     private readonly publisher: DomainEventPublisher,
     private readonly tenantContext: TenantContextService,
     private readonly audit: AuditService,
+    private readonly removalGuards: RemovalGuards,
   ) {}
+
+  // Undo a hire that never started, because its candidate was deleted. Every
+  // module that could hold records for the person is asked first; one refusal
+  // and nothing is removed. Then this module's own rows go, and employee.removed
+  // tells the others to drop what the hire created for them automatically
+  // (assignment, salary record, onboarding tasks). Joins the caller's
+  // transaction, so a later failure there restores the employee too.
+  async removeUnusedHire(
+    employeeId: EmployeeId,
+    reason: string,
+    manager: EntityManager,
+  ): Promise<{ readonly employeeNumber: string }> {
+    const organizationId = this.tenantContext.getOrganizationId();
+    const employee = await manager.findOne(Employee, {
+      where: { id: employeeId, organizationId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!employee) {
+      throw new NotFoundError('Employee not found', { id: employeeId });
+    }
+    await this.removalGuards.assertRemovable('employee', employeeId, manager);
+
+    const owned = [EmployeeEducation, EmployeeWorkHistory, EmployeePersonalDetails, EmployeeProfile];
+    for (const entity of owned) {
+      await manager.delete(entity, { employeeId, organizationId });
+    }
+    await manager.delete(Employee, { id: employeeId, organizationId });
+    await this.publisher.publishWithin(manager, {
+      name: 'employee.removed',
+      payload: { employeeId, employeeNumber: employee.employeeNumber, reason },
+    });
+    await this.audit.record(
+      {
+        action: 'removeUnusedHire',
+        resourceType: 'employee',
+        resourceId: employeeId,
+        before: { employeeNumber: employee.employeeNumber, hireDate: employee.hireDate },
+        metadata: { reason },
+      },
+      manager,
+    );
+    return { employeeNumber: employee.employeeNumber };
+  }
 
   // `manager` lets a caller that already owns a transaction (offer acceptance)
   // include the employee write in it; otherwise this opens its own.

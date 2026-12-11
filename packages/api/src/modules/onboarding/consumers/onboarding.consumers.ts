@@ -37,6 +37,9 @@ export class OnboardingConsumers implements OnModuleInit {
     this.eventBus.register('offer.withdrawn', 'onboarding.close-withdrawn', (event) =>
       this.offerWasWithdrawn(event),
     );
+    this.eventBus.register('candidate.deleted', 'onboarding.remove-deleted-candidate', (event) =>
+      this.candidateWasDeleted(event),
+    );
     this.eventBus.register('onboarding.offerResponded', 'onboarding.settle-offer', (event) =>
       this.settleOffer(event),
     );
@@ -114,6 +117,18 @@ export class OnboardingConsumers implements OnModuleInit {
     await this.idempotency.runOnce('onboarding.close-withdrawn', event, () =>
       this.tenantContext.run({ organizationId: event.tenantId, userId: withdrawnByUserId }, () =>
         this.onboarding.closeForWithdrawnOffer(offerId),
+      ),
+    );
+  }
+
+  // HR deleted the candidate: their cases, runs, onboarding form and portal
+  // login go too.
+  private async candidateWasDeleted(event: DomainEvent): Promise<void> {
+    if (event.name !== 'candidate.deleted') return;
+    const { offers, deletedByUserId } = event.payload;
+    await this.idempotency.runOnce('onboarding.remove-deleted-candidate', event, () =>
+      this.tenantContext.run({ organizationId: event.tenantId, userId: deletedByUserId }, () =>
+        this.onboarding.removeForDeletedCandidate(offers),
       ),
     );
   }

@@ -6,6 +6,7 @@ import { AuthzModule } from '../../../core/authz/authz.module';
 import { provideTenantScopedRepository } from '../../../core/tenancy/tenant-repository.provider';
 import { EmployeeModule } from '../../employee';
 
+import { CompensationRemoval } from './compensation-removal';
 import { EmployeeTerminatedCompensationConsumer } from './compensation.consumer';
 import { CompensationResolver } from './compensation.resolver';
 import { CompensationService } from './compensation.service';
@@ -47,6 +48,7 @@ import { SalaryStructure } from './entities/salary-structure.entity';
     CompensationResolver,
     EmployeeTerminatedCompensationConsumer,
     OfferAcceptedCompensationConsumer,
+    CompensationRemoval,
     provideTenantScopedRepository(PAY_COMPONENT_REPOSITORY, PayComponent),
     provideTenantScopedRepository(SALARY_STRUCTURE_REPOSITORY, SalaryStructure),
     provideTenantScopedRepository(SALARY_STRUCTURE_COMPONENT_REPOSITORY, SalaryStructureComponent),

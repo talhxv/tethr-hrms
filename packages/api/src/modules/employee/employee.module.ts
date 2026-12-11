@@ -17,6 +17,7 @@ import { EmployeeIntakeService } from './employee-intake.service';
 import { EmployeeOffboardingService } from './employee-offboarding.service';
 import { EmployeePersonalDetailsService } from './employee-personal-details.service';
 import { EmployeeProfileService } from './employee-profile.service';
+import { EmployeeRemovalGuard } from './employee-removal.guard';
 import { EmployeeSeparationService } from './employee-separation.service';
 import { EmployeeWorkHistoryService } from './employee-work-history.service';
 import { EmployeeResolver } from './employee.resolver';
@@ -73,6 +74,7 @@ import { Employee } from './entities/employee.entity';
     EmployeeOffboardingService,
     EmployeeResolver,
     EmployeeIntakeConsumer,
+    EmployeeRemovalGuard,
     provideTenantScopedRepository(EMPLOYEE_PROFILE_REPOSITORY, EmployeeProfile),
     provideTenantScopedRepository(EMPLOYEE_PERSONAL_DETAILS_REPOSITORY, EmployeePersonalDetails),
     provideTenantScopedRepository(EMPLOYEE_EDUCATION_REPOSITORY, EmployeeEducation),

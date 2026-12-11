@@ -47,6 +47,8 @@ export type StorageDriver = {
   // Existence/metadata check so callers can verify bytes really landed instead
   // of trusting a key a client handed them.
   statObject(storageKey: string): Promise<StoredObjectInfo | null>;
+  // Removes the object; an object that is already gone is not an error.
+  deleteObject(storageKey: string): Promise<void>;
   // Idempotent: prove the bucket exists, creating it when it is missing and the
   // environment allows it. A missing bucket is the one storage fault that used
   // to surface as an unhelpful "could not create an upload link" per request.

@@ -72,4 +72,8 @@ export class StorageService {
   statObject(storageKey: string): Promise<StoredObjectInfo | null> {
     return this.driver.statObject(storageKey);
   }
+
+  deleteObject(storageKey: string): Promise<void> {
+    return this.driver.deleteObject(storageKey);
+  }
 }

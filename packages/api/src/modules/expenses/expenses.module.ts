@@ -15,6 +15,7 @@ import { ExpenseCategory } from './entities/expense-category.entity';
 import { ExpenseClaimLine } from './entities/expense-claim-line.entity';
 import { ExpenseClaim } from './entities/expense-claim.entity';
 import { ExpenseClaimService } from './expense-claim.service';
+import { ExpensesRemovalGuard } from './expenses-removal.guard';
 import { ExpensesResolver } from './expenses.resolver';
 import {
   EXPENSE_CATEGORY_REPOSITORY,
@@ -39,6 +40,7 @@ import {
   providers: [
     ExpenseClaimService,
     ExpensesResolver,
+    ExpensesRemovalGuard,
     provideTenantScopedRepository(EXPENSE_CATEGORY_REPOSITORY, ExpenseCategory),
     provideTenantScopedRepository(EXPENSE_CLAIM_REPOSITORY, ExpenseClaim),
     provideTenantScopedRepository(EXPENSE_CLAIM_LINE_REPOSITORY, ExpenseClaimLine),

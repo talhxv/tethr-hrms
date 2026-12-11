@@ -74,6 +74,13 @@ export class TenantScopedRepository<TEntity extends TenantScopedEntity> {
     return this.repository.save({ ...entity, organizationId: tenantId } as DeepPartial<TEntity>);
   }
 
+  // Delete the matching rows of the current tenant only; returns how many went.
+  async delete(where: FindOptionsWhere<TEntity>): Promise<number> {
+    const scoped = { ...where, organizationId: this.currentTenantId() } as FindOptionsWhere<TEntity>;
+    const result = await this.repository.delete(scoped);
+    return result.affected ?? 0;
+  }
+
   // Escape hatch for queries the wrapper does not cover (query builder, joins).
   // The caller takes responsibility for scoping — use sparingly, scope explicitly.
   get unsafeRepository(): Repository<TEntity> {

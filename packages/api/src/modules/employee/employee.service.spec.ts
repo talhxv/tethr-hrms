@@ -4,6 +4,7 @@ import type { DataSource, EntityManager } from 'typeorm';
 import { ConflictError, ValidationFailedError } from '../../common/errors';
 import type { AuditService } from '../../core/audit/audit.service';
 import type { DomainEventPublisher } from '../../core/events/domain-event-publisher.service';
+import type { RemovalGuards } from '../../core/events/removal-guards.service';
 import type { TenantContextService } from '../../core/tenancy/tenant-context.service';
 import type { TenantScopedRepository } from '../../core/tenancy/tenant-scoped.repository';
 
@@ -16,7 +17,7 @@ const EMPLOYEE = toId<EmployeeId>('emp-1');
 const isoDaysFromToday = (days: number): string =>
   new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
-const buildService = (employee: Partial<Employee>) => {
+const buildService = (employee: Partial<Employee>, guardRefusal: string | null = null) => {
   const manager = {
     findOne: jest.fn((entity: unknown) =>
       (entity as { name?: string }).name === 'EmployeeOffboardingTask'
@@ -27,6 +28,7 @@ const buildService = (employee: Partial<Employee>) => {
     save: jest.fn((value: Record<string, unknown>) =>
       Promise.resolve({ id: `saved-${value.taskKey ?? 'row'}`, ...value }),
     ),
+    delete: jest.fn().mockResolvedValue({ affected: 1 }),
   } as unknown as EntityManager;
   const dataSource = {
     transaction: jest.fn((callback: (m: EntityManager) => Promise<unknown>) => callback(manager)),
@@ -38,6 +40,11 @@ const buildService = (employee: Partial<Employee>) => {
     getOrganizationId: jest.fn().mockReturnValue(ORG),
   } as unknown as TenantContextService;
   const audit = { record: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
+  const removalGuards = {
+    assertRemovable: jest.fn(() =>
+      guardRefusal ? Promise.reject(new ConflictError(guardRefusal)) : Promise.resolve(),
+    ),
+  } as unknown as RemovalGuards;
 
   const service = new EmployeeService(
     {} as TenantScopedRepository<Employee>,
@@ -45,9 +52,50 @@ const buildService = (employee: Partial<Employee>) => {
     publisher,
     tenantContext,
     audit,
+    removalGuards,
   );
-  return { service, publisher, manager, audit };
+  return { service, publisher, manager, audit, removalGuards };
 };
+
+describe('EmployeeService.removeUnusedHire', () => {
+  const hire = { id: EMPLOYEE, organizationId: ORG, employeeNumber: 'TE-TET-0008', hireDate: '2027-01-04' };
+
+  it('removes an unused hire and announces it', async () => {
+    const { service, manager, publisher, audit } = buildService(hire);
+
+    const result = await service.removeUnusedHire(EMPLOYEE, 'Candidate deleted', manager);
+
+    expect(result).toEqual({ employeeNumber: 'TE-TET-0008' });
+    const deletedEntities = (manager.delete as jest.Mock).mock.calls.map(
+      ([entity]: [{ name: string }]) => entity.name,
+    );
+    expect(deletedEntities).toEqual([
+      'EmployeeEducation',
+      'EmployeeWorkHistory',
+      'EmployeePersonalDetails',
+      'EmployeeProfile',
+      'Employee',
+    ]);
+    expect(publisher.publishWithin).toHaveBeenCalledWith(manager, {
+      name: 'employee.removed',
+      payload: { employeeId: EMPLOYEE, employeeNumber: 'TE-TET-0008', reason: 'Candidate deleted' },
+    });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'removeUnusedHire', resourceId: EMPLOYEE }),
+      manager,
+    );
+  });
+
+  it('removes nothing when another module still holds records for them', async () => {
+    const { service, manager, publisher } = buildService(hire, 'They have check-ins.');
+
+    await expect(service.removeUnusedHire(EMPLOYEE, 'Candidate deleted', manager)).rejects.toThrow(
+      'They have check-ins.',
+    );
+    expect(manager.delete).not.toHaveBeenCalled();
+    expect(publisher.publishWithin).not.toHaveBeenCalled();
+  });
+});
 
 const separateInput = (effectiveDate: string) => ({
   employeeId: EMPLOYEE,

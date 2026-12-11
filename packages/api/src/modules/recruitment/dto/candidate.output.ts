@@ -2,6 +2,14 @@ import { Field, Float, ID, Int, ObjectType } from '@nestjs/graphql';
 
 import { ApplicationView } from './application.output';
 
+// What deleting a candidate removed besides their records: the employee IDs of
+// hires it undid (free to be given to the next hire).
+@ObjectType('DeletedCandidate')
+export class DeletedCandidateView {
+  @Field(() => [String])
+  removedEmployeeNumbers!: string[];
+}
+
 @ObjectType('Candidate')
 export class CandidateView {
   @Field(() => ID)
@@ -30,6 +38,11 @@ export class CandidateView {
 
   @Field(() => Int)
   applicationCount!: number;
+
+  // The furthest stage any of their applications has reached; null when they
+  // have not applied to anything yet.
+  @Field(() => String, { nullable: true })
+  stage!: string | null;
 }
 
 @ObjectType('CandidateDetail')

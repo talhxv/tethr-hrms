@@ -215,6 +215,57 @@ export class RecruitmentService {
     );
   }
 
+  // The one way out of `filled`: the hire that filled the request was undone
+  // (its candidate deleted before they started), so the request is open again.
+  // Runs in the request's workspace inside the deleting transaction; the
+  // updated event's consumer reopens the linked position.
+  async reopenAfterUndoneHire(input: {
+    readonly hiringRequestId: HiringRequestId;
+    readonly updatedByUserId: UserId;
+    readonly manager: EntityManager;
+  }): Promise<void> {
+    const { manager } = input;
+    const organizationId = this.tenantContext.getOrganizationId();
+    const request = await manager.findOne(HiringRequest, {
+      where: { id: input.hiringRequestId, organizationId } as FindOptionsWhere<HiringRequest>,
+    });
+    if (!request || request.status !== 'filled') return;
+    const note = 'Reopened: the hire was undone because the candidate was deleted.';
+    request.status = 'open';
+    request.tethrNote = note;
+    request.updatedByUserId = input.updatedByUserId;
+    const saved = await manager.save(request);
+    await manager.save(
+      manager.create(HiringRequestUpdate, {
+        organizationId,
+        hiringRequestId: input.hiringRequestId,
+        status: 'open',
+        actor: 'tethr',
+        note,
+        createdByUserId: input.updatedByUserId,
+      }),
+    );
+    await this.publisher.publishWithin(manager, {
+      name: 'hiringRequest.updated',
+      payload: {
+        hiringRequestId: input.hiringRequestId,
+        status: saved.status,
+        positionTitle: saved.positionTitle,
+      },
+    });
+    await this.audit.record(
+      {
+        action: 'update',
+        resourceType: 'hiring_request',
+        resourceId: saved.id,
+        before: { status: 'filled' },
+        after: { status: 'open' },
+        metadata: { reason: 'hire undone' },
+      },
+      manager,
+    );
+  }
+
   async updateHiringRequest(input: UpdateHiringRequestData): Promise<HiringRequest> {
     const organizationId = this.tenantContext.getOrganizationId();
     // The board acts on rows from other workspaces; reading and writing them

@@ -16,6 +16,7 @@ import { OnboardingCase } from './entities/onboarding-case.entity';
 import { OnboardingAutomationController } from './onboarding-automation.controller';
 import { OnboardingAutomationDispatcher } from './onboarding-automation.dispatcher';
 import { OnboardingAutomationService } from './onboarding-automation.service';
+import { OnboardingRemovalGuard } from './onboarding-removal.guard';
 import { OnboardingResolver } from './onboarding.resolver';
 import {
   ONBOARDING_AUTOMATION_RUN_REPOSITORY,
@@ -47,6 +48,7 @@ import { PreHireOnboardingService } from './pre-hire-onboarding.service';
     PreHireInviteService,
     OnboardingResolver,
     OnboardingConsumers,
+    OnboardingRemovalGuard,
     provideTenantScopedRepository(ONBOARDING_CASE_REPOSITORY, OnboardingCase),
     provideTenantScopedRepository(ONBOARDING_AUTOMATION_RUN_REPOSITORY, OnboardingAutomationRun),
     provideTenantScopedRepository(ONBOARDING_AUTOMATION_SETTINGS_REPOSITORY, OnboardingAutomationSettings),
