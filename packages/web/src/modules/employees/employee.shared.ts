@@ -1,4 +1,9 @@
-import type { EmploymentStatus, WorkerType } from '@hrms/shared';
+import {
+  SEPARATION_TYPES,
+  type EmploymentStatus,
+  type SeparationType,
+  type WorkerType,
+} from '@hrms/shared';
 import type { MainColorName } from '@hrms/ui';
 import type { CSSProperties } from 'react';
 
@@ -61,8 +66,33 @@ export const statusLabels: Record<EmploymentStatus, string> = {
   active: 'Active',
   onLeave: 'On leave',
   suspended: 'Suspended',
-  terminated: 'Terminated',
+  terminated: 'Inactive',
 };
+
+// Why someone is no longer an employee, in the words HR uses. Shown next to
+// "Inactive" and offered when making someone inactive.
+export const exitTypeLabels: Record<SeparationType, string> = {
+  resignation: 'Resigned',
+  termination: 'Let go',
+  didNotJoin: 'Didn’t join',
+  retirement: 'Retired',
+  other: 'Other reason',
+};
+
+// Exit types arrive from the API as plain strings.
+export const toSeparationType = (value: string | null | undefined): SeparationType | null =>
+  typeof value === 'string' && (SEPARATION_TYPES as readonly string[]).includes(value)
+    ? (value as SeparationType)
+    : null;
+
+// "Inactive · Resigned" once the reason is known; plain status otherwise.
+export const employmentStatusLabel = (
+  status: EmploymentStatus,
+  exitType: SeparationType | null,
+): string =>
+  status === 'terminated' && exitType !== null && exitType !== 'other'
+    ? `${statusLabels.terminated} · ${exitTypeLabels[exitType]}`
+    : statusLabels[status];
 
 export const statusColors: Record<EmploymentStatus, MainColorName> = {
   active: 'green',

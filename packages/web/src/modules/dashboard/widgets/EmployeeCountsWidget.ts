@@ -22,7 +22,7 @@ export const EMPLOYEE_COUNTS_FIELDS: readonly WidgetFieldDefinition[] = [
   { id: 'active', label: 'Active' },
   { id: 'onLeave', label: 'On leave' },
   { id: 'suspended', label: 'Suspended' },
-  { id: 'terminated', label: 'Terminated' },
+  { id: 'terminated', label: 'Inactive' },
 ];
 
 export const useEmployeeCountsData = (): WidgetData => {
@@ -45,7 +45,7 @@ export const useEmployeeCountsData = (): WidgetData => {
       { id: 'active', label: 'Active', value: countWhere('active') },
       { id: 'onLeave', label: 'On leave', value: countWhere('onLeave') },
       { id: 'suspended', label: 'Suspended', value: countWhere('suspended') },
-      { id: 'terminated', label: 'Terminated', value: countWhere('terminated') },
+      { id: 'terminated', label: 'Inactive', value: countWhere('terminated') },
     ],
   };
 };

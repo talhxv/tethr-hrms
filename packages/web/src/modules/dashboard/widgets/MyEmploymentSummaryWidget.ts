@@ -41,7 +41,7 @@ const STATUS_LABELS: Readonly<Record<string, string>> = {
   active: 'Active',
   onLeave: 'On leave',
   suspended: 'Suspended',
-  terminated: 'Terminated',
+  terminated: 'Inactive',
 };
 
 const tenureFrom = (hireDate: string): string => {

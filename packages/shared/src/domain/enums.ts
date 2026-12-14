@@ -236,7 +236,16 @@ export type BloodGroup = 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-'
 
 export type EducationLevel = 'graduate' | 'postGraduate' | 'underGraduate';
 
-export type SeparationType = 'resignation' | 'termination' | 'retirement' | 'other';
+// Why someone stopped being an employee. didNotJoin: they signed but never
+// started (most often found when HR deletes their candidate record).
+export const SEPARATION_TYPES = [
+  'resignation',
+  'termination',
+  'didNotJoin',
+  'retirement',
+  'other',
+] as const;
+export type SeparationType = (typeof SEPARATION_TYPES)[number];
 
 export type ExitInterviewStatus = 'pending' | 'scheduled' | 'completed' | 'cancelled';
 

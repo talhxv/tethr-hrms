@@ -334,6 +334,29 @@ describe('PreHireOnboardingService', () => {
     expect(hired.disableUser).not.toHaveBeenCalled();
   });
 
+  it('only closes the case of a hire kept as an inactive employee when their candidate is deleted', async () => {
+    const signed = build(baseCase({ status: 'active' }));
+    // A removal would open a transaction on a manager that cannot delete, and throw.
+    await signed.service.removeForDeletedCandidate([
+      {
+        offerId: 'offer-1',
+        employerOrganizationId: EMPLOYER,
+        hiredEmployeeId: 'employee-1' as never,
+        employeeKept: true,
+      },
+    ]);
+    expect(signed.cases.save).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'deactivated' }),
+    );
+    expect(signed.disableUser).toHaveBeenCalledWith(CANDIDATE);
+
+    const closed = build(baseCase({ status: 'deactivated' }));
+    await closed.service.removeForDeletedCandidate([
+      { offerId: 'offer-1', employerOrganizationId: EMPLOYER, hiredEmployeeId: null, employeeKept: true },
+    ]);
+    expect(closed.cases.save).not.toHaveBeenCalled();
+  });
+
   it('can make the offer draft again before the offer is sent', async () => {
     const { service, automation } = build(baseCase({ status: 'offerDraft' }));
     await service.runStep('offer-1', 'offer');

@@ -44,6 +44,7 @@ const buildService = (employee: Partial<Employee>, guardRefusal: string | null =
     assertRemovable: jest.fn(() =>
       guardRefusal ? Promise.reject(new ConflictError(guardRefusal)) : Promise.resolve(),
     ),
+    reasons: jest.fn().mockResolvedValue(guardRefusal ? [guardRefusal] : []),
   } as unknown as RemovalGuards;
 
   const service = new EmployeeService(
@@ -54,7 +55,7 @@ const buildService = (employee: Partial<Employee>, guardRefusal: string | null =
     audit,
     removalGuards,
   );
-  return { service, publisher, manager, audit, removalGuards };
+  return { service, publisher, manager, audit, removalGuards, dataSource };
 };
 
 describe('EmployeeService.removeUnusedHire', () => {
@@ -179,5 +180,94 @@ describe('EmployeeService.updateRoleTitle', () => {
       expect.objectContaining({ action: 'update', resourceId: EMPLOYEE }),
       manager,
     );
+  });
+});
+describe('EmployeeService.separate inside a caller transaction', () => {
+  it('joins the caller transaction and writes the audits there', async () => {
+    const { service, manager, dataSource, audit } = buildService({
+      id: EMPLOYEE,
+      employmentStatus: 'active',
+    });
+
+    await service.separate(separateInput(isoDaysFromToday(0)), manager);
+
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'terminate', resourceId: EMPLOYEE }),
+      manager,
+    );
+  });
+
+  it('creates no offboarding tasks for someone who never joined', async () => {
+    const { service, manager, publisher } = buildService({
+      id: EMPLOYEE,
+      employmentStatus: 'active',
+    });
+
+    await service.separate(
+      { ...separateInput(isoDaysFromToday(0)), type: 'didNotJoin' as const },
+      manager,
+    );
+
+    // Employee + separation only.
+    expect(manager.save).toHaveBeenCalledTimes(2);
+    expect(publisher.publishWithin).toHaveBeenCalledWith(
+      manager,
+      expect.objectContaining({ name: 'employee.terminated' }),
+    );
+  });
+});
+
+describe('EmployeeService.hireStanding', () => {
+  const employee = {
+    id: EMPLOYEE,
+    organizationId: ORG,
+    employeeNumber: 'TE-TET-0008',
+    firstName: 'Alex',
+    lastName: 'Morgan',
+    employmentStatus: 'terminated' as const,
+  };
+
+  it('reports an unused hire with no reasons', async () => {
+    const { service, manager } = buildService(employee);
+    (manager.findOne as jest.Mock).mockImplementation((entity: { name: string }) =>
+      Promise.resolve(entity.name === 'Employee' ? { ...employee, employmentStatus: 'active' } : null),
+    );
+
+    await expect(service.hireStanding(EMPLOYEE, manager)).resolves.toEqual({
+      employeeNumber: 'TE-TET-0008',
+      fullName: 'Alex Morgan',
+      employmentStatus: 'active',
+      exitType: null,
+      reasons: [],
+    });
+  });
+
+  it('reports why a real employee stays, with their latest exit', async () => {
+    const { service, manager } = buildService(employee, 'They are no longer an active employee.');
+    (manager.findOne as jest.Mock).mockImplementation((entity: { name: string }) =>
+      Promise.resolve(
+        entity.name === 'Employee'
+          ? employee
+          : entity.name === 'EmployeeSeparation'
+            ? { type: 'resignation' }
+            : null,
+      ),
+    );
+
+    await expect(service.hireStanding(EMPLOYEE, manager)).resolves.toEqual({
+      employeeNumber: 'TE-TET-0008',
+      fullName: 'Alex Morgan',
+      employmentStatus: 'terminated',
+      exitType: 'resignation',
+      reasons: ['They are no longer an active employee.'],
+    });
+  });
+
+  it('is null once the employee is gone', async () => {
+    const { service, manager } = buildService(employee);
+    (manager.findOne as jest.Mock).mockResolvedValue(null);
+
+    await expect(service.hireStanding(EMPLOYEE, manager)).resolves.toBeNull();
   });
 });

@@ -2,12 +2,39 @@ import { Field, Float, ID, Int, ObjectType } from '@nestjs/graphql';
 
 import { ApplicationView } from './application.output';
 
-// What deleting a candidate removed besides their records: the employee IDs of
-// hires it undid (free to be given to the next hire).
+// An employee record that stays when its candidate record is deleted (made
+// inactive, or already inactive). exitType: why they left, when recorded.
+@ObjectType('KeptEmployee')
+export class KeptEmployeeView {
+  @Field()
+  employeeNumber!: string;
+
+  @Field()
+  fullName!: string;
+
+  @Field(() => String, { nullable: true })
+  exitType!: string | null;
+}
+
+// One of the candidate's hires before deleting them. standing: unused (undone
+// with the candidate) | active (an employee now, to be made inactive) |
+// inactive (an employee already inactive, whose record stays).
+@ObjectType('CandidateHire')
+export class CandidateHireView extends KeptEmployeeView {
+  @Field()
+  standing!: string;
+}
+
+// What deleting a candidate did besides removing their records: the employee
+// IDs of hires it undid (free to be given to the next hire), and the employees
+// it kept.
 @ObjectType('DeletedCandidate')
 export class DeletedCandidateView {
   @Field(() => [String])
   removedEmployeeNumbers!: string[];
+
+  @Field(() => [KeptEmployeeView])
+  keptEmployees!: KeptEmployeeView[];
 }
 
 @ObjectType('Candidate')

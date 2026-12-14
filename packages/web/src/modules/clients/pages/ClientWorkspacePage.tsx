@@ -75,7 +75,7 @@ const statusLabels: Record<EmploymentStatus, string> = {
   active: 'Active',
   onLeave: 'On leave',
   suspended: 'Suspended',
-  terminated: 'Terminated',
+  terminated: 'Inactive',
 };
 
 export const ClientWorkspacePage = () => {

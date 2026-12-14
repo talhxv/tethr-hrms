@@ -299,13 +299,16 @@ export type DomainEventPayloads = {
   // HR deleted a candidate. Recruitment already removed its own records (and
   // undid an unused hire); each offer names the employer workspace its
   // onboarding lives in, so onboarding can remove the cases, runs and portal
-  // logins without reading recruitment's tables.
+  // logins without reading recruitment's tables. employeeKept: the hire was a
+  // real employee, so it was made inactive instead of removed; their
+  // onboarding (and signed contract) is kept as part of their record.
   'candidate.deleted': {
     readonly candidateId: CandidateId;
     readonly offers: readonly {
       readonly offerId: string;
       readonly employerOrganizationId: OrganizationId;
       readonly hiredEmployeeId: EmployeeId | null;
+      readonly employeeKept: boolean;
     }[];
     readonly deletedByUserId: UserId | null;
   };

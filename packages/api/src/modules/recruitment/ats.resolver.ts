@@ -2,10 +2,12 @@ import {
   toId,
   type CandidateId,
   type HiringRequestId,
+  type IsoDate,
   type JobEmploymentType,
   type JobPostingId,
   type JobSalaryPeriod,
   type OrganizationId,
+  type SeparationType,
 } from '@hrms/shared';
 import { UseGuards } from '@nestjs/common';
 import { Args, ID, Mutation, Query, Resolver } from '@nestjs/graphql';
@@ -19,6 +21,7 @@ import { AtsService, type JobPostingContent } from './ats.service';
 import { CandidateDeletionService } from './candidate-deletion.service';
 import { ApplicationView, CvParseView } from './dto/application.output';
 import {
+  CandidateEmployeeExitInput,
   CreateCandidateInput,
   CreateJobPostingInput,
   PublishHiringRequestInput,
@@ -27,6 +30,7 @@ import {
 } from './dto/ats.inputs';
 import {
   CandidateDetailView,
+  CandidateHireView,
   CandidateView,
   DeletedCandidateView,
   JobPostingView,
@@ -63,16 +67,45 @@ export class AtsResolver {
     private readonly deletion: CandidateDeletionService,
   ) {}
 
+  // Before "Delete candidate": where each of their hires stands, so HR is told
+  // up front when the person is an employee now.
+  @Query(() => [CandidateHireView])
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions(PERMISSIONS.candidateDelete)
+  async candidateDeletionCheck(
+    @Args('candidateId', { type: () => ID }) candidateId: string,
+  ): Promise<CandidateHireView[]> {
+    const hires = await this.deletion.checkDeletion(toId<CandidateId>(candidateId));
+    return hires.map((hire) => ({ ...hire }));
+  }
+
   // Removes the candidate and everything about them; an accepted offer's hire
-  // is undone too while it is unused (refused, with the reasons, otherwise).
+  // is undone too while it is unused. A hire who is an employee now is refused,
+  // with the reasons, unless keepEmployees: then their employee record stays,
+  // made inactive with employeeExit if they are still active.
   @Mutation(() => DeletedCandidateView)
   @UseGuards(PermissionsGuard)
   @RequirePermissions(PERMISSIONS.candidateDelete)
   async deleteCandidate(
     @Args('candidateId', { type: () => ID }) candidateId: string,
+    @Args('keepEmployees', { type: () => Boolean, nullable: true }) keepEmployees?: boolean | null,
+    @Args('employeeExit', { type: () => CandidateEmployeeExitInput, nullable: true })
+    employeeExit?: CandidateEmployeeExitInput | null,
   ): Promise<DeletedCandidateView> {
-    const deleted = await this.deletion.deleteCandidate(toId<CandidateId>(candidateId));
-    return { removedEmployeeNumbers: [...deleted.removedEmployeeNumbers] };
+    const deleted = await this.deletion.deleteCandidate(toId<CandidateId>(candidateId), {
+      keepEmployees: keepEmployees ?? false,
+      exit: employeeExit
+        ? {
+            type: employeeExit.type as SeparationType,
+            reason: employeeExit.reason.trim(),
+            lastWorkingDay: employeeExit.lastWorkingDay as IsoDate,
+          }
+        : null,
+    });
+    return {
+      removedEmployeeNumbers: [...deleted.removedEmployeeNumbers],
+      keptEmployees: deleted.keptEmployees.map((employee) => ({ ...employee })),
+    };
   }
 
   @Query(() => [CandidateView])

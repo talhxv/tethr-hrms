@@ -190,10 +190,35 @@ export const WITHDRAW_OFFER_MUTATION = gql`
   }
 `;
 
+// Before deleting: whether any of the candidate's hires is an employee now.
+export const CANDIDATE_DELETION_CHECK_QUERY = gql`
+  query CandidateDeletionCheck($candidateId: ID!) {
+    candidateDeletionCheck(candidateId: $candidateId) {
+      employeeNumber
+      fullName
+      exitType
+      standing
+    }
+  }
+`;
+
 export const DELETE_CANDIDATE_MUTATION = gql`
-  mutation DeleteCandidate($candidateId: ID!) {
-    deleteCandidate(candidateId: $candidateId) {
+  mutation DeleteCandidate(
+    $candidateId: ID!
+    $keepEmployees: Boolean
+    $employeeExit: CandidateEmployeeExitInput
+  ) {
+    deleteCandidate(
+      candidateId: $candidateId
+      keepEmployees: $keepEmployees
+      employeeExit: $employeeExit
+    ) {
       removedEmployeeNumbers
+      keptEmployees {
+        employeeNumber
+        fullName
+        exitType
+      }
     }
   }
 `;

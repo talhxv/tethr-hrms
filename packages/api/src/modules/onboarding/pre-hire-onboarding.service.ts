@@ -727,15 +727,22 @@ export class PreHireOnboardingService {
   // candidate is gone: remove each offer's case with its automation runs, the
   // onboarding form they sent and their portal login. Each case lives in its
   // employer's workspace, which the event names, so recruitment's tables are
-  // never read. Idempotent: a case already gone is skipped.
+  // never read. Idempotent: a case already gone is skipped. A hire who was a
+  // real employee was kept (made inactive): their case, signed contract and
+  // login are part of their employee record, so the case is only closed.
   async removeForDeletedCandidate(
     offers: readonly {
       readonly offerId: string;
       readonly employerOrganizationId: OrganizationId;
       readonly hiredEmployeeId: EmployeeId | null;
+      readonly employeeKept?: boolean;
     }[],
   ): Promise<void> {
     for (const offer of offers) {
+      if (offer.employeeKept === true) {
+        await this.closeForKeptEmployee(offer);
+        continue;
+      }
       await this.platformScope.switchTo(
         {
           organizationId: offer.employerOrganizationId,
@@ -772,6 +779,29 @@ export class PreHireOnboardingService {
         },
       );
     }
+  }
+
+  private async closeForKeptEmployee(offer: {
+    readonly offerId: string;
+    readonly employerOrganizationId: OrganizationId;
+  }): Promise<void> {
+    await this.platformScope.switchTo(
+      {
+        organizationId: offer.employerOrganizationId,
+        purpose: 'deleted candidate closes the onboarding of a kept employee',
+        resourceType: 'offer',
+        resourceId: offer.offerId,
+      },
+      async () => {
+        const onboarding = await this.findByOffer(offer.offerId);
+        if (!onboarding || onboarding.status === 'deactivated') return;
+        await this.close(
+          onboarding,
+          'deactivated',
+          'Their candidate record was deleted and they are no longer an employee.',
+        );
+      },
+    );
   }
 
   // offer.accepted → the hire exists: link the case and the login to it. Also

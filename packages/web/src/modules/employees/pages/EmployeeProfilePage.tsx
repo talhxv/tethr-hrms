@@ -35,7 +35,9 @@ import { useTheme } from '../../../providers/theme/useTheme';
 import { CREATE_WORKSPACE_USER_MUTATION } from '../../auth/graphql/auth.operations';
 import { useAuth } from '../../auth/hooks/useAuth';
 import { DetailSection } from '../components/DetailSection';
+import { EmployeeExitFields, emptyEmployeeExit } from '../components/EmployeeExitFields';
 import { EmployeeJobPayHub } from '../components/EmployeeJobPayHub';
+import { employmentStatusLabel, exitTypeLabels, toSeparationType } from '../employee.shared';
 import {
   ADD_EMPLOYEE_DOCUMENT_VERSION_MUTATION,
   ATTACH_EMPLOYEE_DOCUMENT_MUTATION,
@@ -360,13 +362,6 @@ const AVATAR_COLORS: readonly MainColorName[] = [
   'cyan',
 ];
 
-const statusLabels: Record<EmploymentStatus, string> = {
-  active: 'Active',
-  onLeave: 'On leave',
-  suspended: 'Suspended',
-  terminated: 'Terminated',
-};
-
 const statusColors: Record<EmploymentStatus, MainColorName> = {
   active: 'green',
   onLeave: 'amber',
@@ -597,16 +592,12 @@ export const EmployeeProfilePage = () => {
   const [onboardingDrafts, setOnboardingDrafts] = useState<Record<string, OnboardingTaskDraft>>({});
   const [offboardingDrafts, setOffboardingDrafts] = useState<Record<string, { status: string; dueDate: string; notes: string }>>({});
   const [separationForm, setSeparationForm] = useState({
-    type: 'resignation' as string,
-    effectiveDate: todayDateKey(),
-    reason: '',
-    resignationLetterDate: '',
-    relievingDate: '',
+    exit: emptyEmployeeExit(),
     newWorkplace: '',
     feedback: '',
-    leaveEncashed: false,
   });
   const [showSeparation, setShowSeparation] = useState(false);
+  const [exitNotice, setExitNotice] = useState<string | null>(null);
   const [exitInterviewForm, setExitInterviewForm] = useState({
     status: 'pending' as string,
     scheduledDate: '',
@@ -696,6 +687,8 @@ export const EmployeeProfilePage = () => {
   const educations = detailData?.employeeEducations ?? [];
   const workHistories = detailData?.employeeWorkHistories ?? [];
   const separations = detailData?.employeeSeparations ?? [];
+  // Newest first: the exit that made them inactive.
+  const latestExitType = toSeparationType(separations[0]?.type);
   const exitInterviews = detailData?.employeeExitInterviews ?? [];
   const offboardingTasks = useMemo(
     () => detailData?.employeeOffboardingTasks ?? [],
@@ -1155,34 +1148,41 @@ export const EmployeeProfilePage = () => {
   const onSeparate = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     if (!detailEmployee) return;
+    const { exit } = separationForm;
+    const name = fullName(detailEmployee);
+    const exitLabel = exitTypeLabels[exit.type];
     const confirmed = await confirm({
-      title: 'Separate this employee?',
-      body: 'The employee will be marked as terminated and offboarding tasks will be created.',
-      confirmLabel: 'Separate',
+      title: `Make ${name} inactive?`,
+      body:
+        exit.type === 'didNotJoin'
+          ? `They will show as inactive (${exitLabel}) and can no longer sign in. Their records are kept.`
+          : `They will show as inactive (${exitLabel}) and can no longer sign in. Their records are kept, and an offboarding checklist is created.`,
+      confirmLabel: 'Make inactive',
       tone: 'danger',
     });
     if (!confirmed) return;
     setDetailError(null);
+    setExitNotice(null);
     try {
       await separateEmployee({
         variables: {
           input: {
             employeeId: detailEmployee.id,
-            type: separationForm.type,
-            effectiveDate: separationForm.effectiveDate,
-            reason: separationForm.reason || undefined,
-            resignationLetterDate: separationForm.resignationLetterDate || undefined,
-            relievingDate: separationForm.relievingDate || undefined,
-            newWorkplace: separationForm.newWorkplace || undefined,
-            feedback: separationForm.feedback || undefined,
-            leaveEncashed: separationForm.leaveEncashed,
+            type: exit.type,
+            effectiveDate: exit.lastWorkingDay,
+            reason: exit.reason.trim(),
+            reasonForLeaving: exit.reason.trim(),
+            newWorkplace: separationForm.newWorkplace.trim() || undefined,
+            feedback: separationForm.feedback.trim() || undefined,
           },
         },
       });
       setShowSeparation(false);
-      await Promise.all([refetchDetail(), refetchDetail()]);
+      setSeparationForm({ exit: emptyEmployeeExit(), newWorkplace: '', feedback: '' });
+      setExitNotice(`${name} is now inactive (${exitLabel}).`);
+      await refetchDetail();
     } catch (caught) {
-      setDetailError(caught instanceof Error ? caught.message : 'Could not record separation');
+      setDetailError(caught instanceof Error ? caught.message : 'Could not make them inactive');
     }
   };
 
@@ -1430,7 +1430,7 @@ export const EmployeeProfilePage = () => {
           <StatusChip
             className="profile-identity-status"
             color={statusColors[detailEmployee.employmentStatus]}
-            label={statusLabels[detailEmployee.employmentStatus]}
+            label={employmentStatusLabel(detailEmployee.employmentStatus, latestExitType)}
           />
 
           {photoNotice ? (
@@ -1522,7 +1522,7 @@ export const EmployeeProfilePage = () => {
                   <span className="field-label">Status</span>
                   <StatusChip
                     color={statusColors[detailEmployee.employmentStatus]}
-                    label={statusLabels[detailEmployee.employmentStatus]}
+                    label={employmentStatusLabel(detailEmployee.employmentStatus, latestExitType)}
                   />
                 </div>
                 <div className="field-row">
@@ -2913,51 +2913,93 @@ export const EmployeeProfilePage = () => {
                 </button>
               )}
             </DetailSection>
-            <DetailSection title="Separation">
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'flex-end',
-                  marginBottom: theme.spacing(3),
-                }}
-              >
-                <button className="button button-secondary" type="button" onClick={() => setShowSeparation((current) => !current)}>
-                  {showSeparation ? 'Cancel' : 'Initiate separation'}
-                </button>
-              </div>
+            <DetailSection title="Leaving">
+              {detailEmployee.employmentStatus !== 'terminated' ? (
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'flex-end',
+                    marginBottom: theme.spacing(3),
+                  }}
+                >
+                  <button
+                    className="button button-secondary"
+                    type="button"
+                    aria-expanded={showSeparation}
+                    aria-controls="employee-exit-form"
+                    onClick={() => setShowSeparation((current) => !current)}
+                  >
+                    {showSeparation ? 'Cancel' : 'Make inactive'}
+                  </button>
+                </div>
+              ) : null}
+              {exitNotice ? (
+                <p className="form-success" role="status">
+                  {exitNotice}
+                </p>
+              ) : null}
               {separations.length > 0 ? (
                 <div className="record-list">
-                  {separations.map((sep) => (
-                    <div className="record-item" key={sep.id}>
-                      <div>
-                        <div className="employee-primary">{sep.type} — {sep.relievingDate ? formatDate(sep.relievingDate) : '-'}</div>
-                        <div className="employee-secondary">{sep.reasonForLeaving ?? '-'} {sep.newWorkplace ? `· Next: ${sep.newWorkplace}` : ''}</div>
+                  {separations.map((sep) => {
+                    const exitType = toSeparationType(sep.type);
+                    return (
+                      <div className="record-item" key={sep.id}>
+                        <div>
+                          <div className="employee-primary">
+                            {exitType ? exitTypeLabels[exitType] : sep.type}
+                            {sep.relievingDate ? ` · Last working day ${formatDate(sep.relievingDate)}` : ''}
+                          </div>
+                          <div className="employee-secondary">
+                            {sep.reasonForLeaving ?? 'No reason given'}
+                            {sep.newWorkplace ? ` · Next: ${sep.newWorkplace}` : ''}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
-                <p className="page-subtitle">No separation on file.</p>
+                <p className="page-subtitle">They have not left. Make them inactive when they resign or leave.</p>
               )}
               {showSeparation ? (
-                <form className="config-form compact-form" onSubmit={onSeparate} style={{ marginTop: theme.spacing(3) }}>
+                <form
+                  id="employee-exit-form"
+                  className="config-form compact-form"
+                  onSubmit={onSeparate}
+                  style={{ marginTop: theme.spacing(3) }}
+                >
+                  <EmployeeExitFields
+                    idPrefix="profile-exit"
+                    value={separationForm.exit}
+                    onChange={(exit) => setSeparationForm((current) => ({ ...current, exit }))}
+                  />
                   <div className="field">
-                    <label htmlFor="sep-type">Type</label>
-                    <select id="sep-type" name="sep-type" value={separationForm.type} onChange={(e) => setSeparationForm((c) => ({ ...c, type: e.target.value }))}>
-                      <option value="resignation">Resignation</option>
-                      <option value="termination">Termination</option>
-                      <option value="retirement">Retirement</option>
-                      <option value="other">Other</option>
-                    </select>
+                    <label htmlFor="profile-exit-next">Where they are going (optional)</label>
+                    <input
+                      id="profile-exit-next"
+                      name="profile-exit-next"
+                      autoComplete="off"
+                      value={separationForm.newWorkplace}
+                      onChange={(event) =>
+                        setSeparationForm((current) => ({ ...current, newWorkplace: event.target.value }))
+                      }
+                    />
                   </div>
-                  <div className="field-group">
-                    <div className="field"><label htmlFor="sep-effective">Effective date</label><input id="sep-effective" name="sep-effective" type="date" required value={separationForm.effectiveDate} onChange={(e) => setSeparationForm((c) => ({ ...c, effectiveDate: e.target.value }))} /></div>
-                    <div className="field"><label htmlFor="sep-relieving">Relieving date</label><input id="sep-relieving" name="sep-relieving" type="date" value={separationForm.relievingDate} onChange={(e) => setSeparationForm((c) => ({ ...c, relievingDate: e.target.value }))} /></div>
+                  <div className="field">
+                    <label htmlFor="profile-exit-feedback">Their feedback (optional)</label>
+                    <textarea
+                      id="profile-exit-feedback"
+                      name="profile-exit-feedback"
+                      autoComplete="off"
+                      value={separationForm.feedback}
+                      onChange={(event) =>
+                        setSeparationForm((current) => ({ ...current, feedback: event.target.value }))
+                      }
+                    />
                   </div>
-                  <div className="field"><label htmlFor="sep-reason">Reason</label><textarea id="sep-reason" name="sep-reason" value={separationForm.reason} onChange={(e) => setSeparationForm((c) => ({ ...c, reason: e.target.value }))} /></div>
-                  <div className="field"><label htmlFor="sep-new">New workplace</label><input id="sep-new" name="sep-new" value={separationForm.newWorkplace} onChange={(e) => setSeparationForm((c) => ({ ...c, newWorkplace: e.target.value }))} /></div>
-                  <div className="field"><label htmlFor="sep-feedback">Feedback</label><textarea id="sep-feedback" name="sep-feedback" value={separationForm.feedback} onChange={(e) => setSeparationForm((c) => ({ ...c, feedback: e.target.value }))} /></div>
-                  <button className="button button-primary" type="submit" disabled={separatingEmployee}>{separatingEmployee ? 'Saving…' : 'Confirm separation'}</button>
+                  <button className="button button-danger" type="submit" disabled={separatingEmployee}>
+                    {separatingEmployee ? 'Saving…' : 'Make inactive'}
+                  </button>
                 </form>
               ) : null}
               {offboardingTasks.length > 0 ? (

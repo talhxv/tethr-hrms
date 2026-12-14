@@ -2,6 +2,7 @@ import {
   toId,
   type EmployeeId,
   type EmployeeSeparationId,
+  type EmploymentStatus,
   type HolidayCalendarId,
   type IsoDate,
   type Salutation,
@@ -86,6 +87,18 @@ type SeparateEmployeeData = {
   readonly initiatedByUserId?: UserId | null;
 };
 
+// Where a hire stands, for a caller deciding whether it can be undone (an
+// unused hire) or must be kept and, if still active, made inactive.
+export type HireStanding = {
+  readonly employeeNumber: string;
+  readonly fullName: string;
+  readonly employmentStatus: EmploymentStatus;
+  // The latest exit recorded for them; null while they have none.
+  readonly exitType: SeparationType | null;
+  // Why the hire can no longer be undone; empty while nothing holds it.
+  readonly reasons: readonly string[];
+};
+
 // Owns employee writes. State changes that other modules care about are announced
 // via the transactional outbox in the SAME transaction as the write (plan.md §5.2,
 // §10) — so a committed change always has its event, and a rolled-back one never does.
@@ -106,6 +119,27 @@ export class EmployeeService {
   // tells the others to drop what the hire created for them automatically
   // (assignment, salary record, onboarding tasks). Joins the caller's
   // transaction, so a later failure there restores the employee too.
+  // Read-only: what removeUnusedHire would find. Null when the employee is
+  // already gone. Runs in the caller's transaction, so the answer matches what
+  // a delete in the same transaction would see.
+  async hireStanding(employeeId: EmployeeId, manager: EntityManager): Promise<HireStanding | null> {
+    const organizationId = this.tenantContext.getOrganizationId();
+    const employee = await manager.findOne(Employee, { where: { id: employeeId, organizationId } });
+    if (!employee) return null;
+    const latestExit = await manager.findOne(EmployeeSeparation, {
+      where: { employeeId, organizationId },
+      order: { createdAt: 'DESC' },
+    });
+    const reasons = await this.removalGuards.reasons('employee', employeeId, manager);
+    return {
+      employeeNumber: employee.employeeNumber,
+      fullName: `${employee.firstName} ${employee.lastName}`.trim(),
+      employmentStatus: employee.employmentStatus,
+      exitType: latestExit?.type ?? null,
+      reasons,
+    };
+  }
+
   async removeUnusedHire(
     employeeId: EmployeeId,
     reason: string,
@@ -315,9 +349,12 @@ export class EmployeeService {
     });
   }
 
-  async separate(input: SeparateEmployeeData): Promise<Employee> {
+  // Makes the employee inactive: status, exit record, offboarding tasks, and
+  // employee.terminated (which turns off their login). Their records are kept.
+  // `manager` joins a caller's transaction (deleting their candidate record).
+  async separate(input: SeparateEmployeeData, callerManager?: EntityManager): Promise<Employee> {
     const organizationId = this.tenantContext.getOrganizationId();
-    const result = await this.dataSource.transaction(async (manager) => {
+    const run = async (manager: EntityManager) => {
       const entity = await manager.findOne(Employee, {
         where: { id: input.employeeId, organizationId },
         // Lock the row: two concurrent separations must not both pass the
@@ -328,14 +365,14 @@ export class EmployeeService {
         throw new NotFoundError('Employee not found', { id: input.employeeId });
       }
       if (entity.employmentStatus === 'terminated') {
-        throw new ConflictError('Employee is already terminated', { id: input.employeeId });
+        throw new ConflictError('This employee is already inactive.', { id: input.employeeId });
       }
       // Scheduled application does not exist yet (BACKLOG-1): applying a
       // future-dated separation now would disable login, close pay/benefits,
       // and settle on the spot. Reject until the date arrives.
       const today = todayIso();
       if (input.effectiveDate > today) {
-        throw new ValidationFailedError('effectiveDate cannot be in the future', {
+        throw new ValidationFailedError('The last working day cannot be in the future. Make them inactive on or after that day.', {
           effectiveDate: input.effectiveDate,
           today,
         });
@@ -376,15 +413,19 @@ export class EmployeeService {
         },
       });
 
-      // Seed offboarding tasks mirroring onboarding definitions
-      const OFFBOARDING_DEFINITIONS: readonly { taskKey: string; title: string }[] = [
-        { taskKey: 'clearance', title: 'Clearance checklist' },
-        { taskKey: 'assetReturn', title: 'Asset return' },
-        { taskKey: 'knowledgeTransfer', title: 'Knowledge transfer' },
-        { taskKey: 'exitInterview', title: 'Exit interview' },
-        { taskKey: 'finalSettlement', title: 'Final settlement' },
-        { taskKey: 'deprovision', title: 'Account deprovisioning' },
-      ];
+      // Seed offboarding tasks mirroring onboarding definitions. Someone who
+      // never started has nothing to hand back or hand over, so gets none.
+      const OFFBOARDING_DEFINITIONS: readonly { taskKey: string; title: string }[] =
+        input.type === 'didNotJoin'
+          ? []
+          : [
+              { taskKey: 'clearance', title: 'Clearance checklist' },
+              { taskKey: 'assetReturn', title: 'Asset return' },
+              { taskKey: 'knowledgeTransfer', title: 'Knowledge transfer' },
+              { taskKey: 'exitInterview', title: 'Exit interview' },
+              { taskKey: 'finalSettlement', title: 'Final settlement' },
+              { taskKey: 'deprovision', title: 'Account deprovisioning' },
+            ];
       for (const definition of OFFBOARDING_DEFINITIONS) {
         const existing = await manager.findOne(EmployeeOffboardingTask, {
           where: {
@@ -406,22 +447,27 @@ export class EmployeeService {
         }
       }
 
-      return { employee: saved, separation: savedSeparation };
-    });
-
-    await this.audit.record({
-      action: 'terminate',
-      resourceType: 'employee',
-      resourceId: result.employee.id,
-      after: { employmentStatus: 'terminated', terminationDate: input.effectiveDate },
-    });
-    await this.audit.record({
-      action: 'separate',
-      resourceType: 'employee_separation',
-      resourceId: result.separation.id,
-      after: { employeeId: input.employeeId, type: input.type },
-    });
-    return result.employee;
+      await this.audit.record(
+        {
+          action: 'terminate',
+          resourceType: 'employee',
+          resourceId: saved.id,
+          after: { employmentStatus: 'terminated', terminationDate: input.effectiveDate },
+        },
+        manager,
+      );
+      await this.audit.record(
+        {
+          action: 'separate',
+          resourceType: 'employee_separation',
+          resourceId: savedSeparation.id,
+          after: { employeeId: input.employeeId, type: input.type },
+        },
+        manager,
+      );
+      return saved;
+    };
+    return callerManager ? run(callerManager) : this.dataSource.transaction(run);
   }
 
   async updateRoleTitle(

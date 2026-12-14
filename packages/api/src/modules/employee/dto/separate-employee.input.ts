@@ -1,3 +1,4 @@
+import { SEPARATION_TYPES } from '@hrms/shared';
 import { Field, ID, InputType } from '@nestjs/graphql';
 import { IsBoolean, IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 
@@ -8,7 +9,7 @@ export class SeparateEmployeeInput {
   employeeId!: string;
 
   @Field()
-  @IsIn(['resignation', 'termination', 'retirement', 'other'])
+  @IsIn([...SEPARATION_TYPES])
   type!: string;
 
   @Field()

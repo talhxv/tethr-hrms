@@ -16,12 +16,13 @@ import {
   IconRefresh,
   IconUsers,
 } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 
 import { useQuery } from '../../../app/apollo-hooks';
 import { StatusChip } from '../../../components/chip/StatusChip';
 import { useConfirm } from '../../../components/confirm/ConfirmProvider';
 import { EmptyState } from '../../../components/empty-state/EmptyState';
+import { Modal } from '../../../components/modal/Modal';
 import { FieldGroup } from '../../../components/record-panel/FieldGroup';
 import { FieldRow } from '../../../components/record-panel/FieldRow';
 import { useInlineCreate } from '../../../components/record-panel/useInlineCreate';
@@ -36,11 +37,18 @@ import { useListView } from '../../../components/view-bar/useListView';
 import { ViewBar } from '../../../components/view-bar/ViewBar';
 import { useTheme } from '../../../providers/theme/useTheme';
 import { useAuth } from '../../auth/hooks/useAuth';
+import {
+  EmployeeExitFields,
+  emptyEmployeeExit,
+  type EmployeeExitDraft,
+} from '../../employees/components/EmployeeExitFields';
+import { exitTypeLabels, toSeparationType } from '../../employees/employee.shared';
 import { PreHireOnboardingPanel } from '../../onboarding/components/PreHireOnboardingPanel';
 import { CONTRACTS_TO_SEND_QUERY } from '../../onboarding/graphql/onboarding.operations';
 import { OfferForm, type OfferFormValues } from '../components/OfferForm';
 import {
   ACCEPT_OFFER_MUTATION,
+  CANDIDATE_DELETION_CHECK_QUERY,
   CANDIDATE_DETAIL_QUERY,
   CANDIDATES_QUERY,
   CREATE_CANDIDATE_MUTATION,
@@ -64,6 +72,41 @@ type CandidateRecord = {
   readonly createdAt: string;
   readonly applicationCount: number;
   readonly stage: ApplicationStage | null;
+};
+
+// Where one of the candidate's hires stands before deleting them: unused
+// (undone with them), active (an employee now, to be made inactive) or
+// inactive (an employee already inactive, whose record stays).
+type CandidateHire = {
+  readonly employeeNumber: string;
+  readonly fullName: string;
+  readonly exitType: string | null;
+  readonly standing: 'unused' | 'active' | 'inactive';
+};
+
+type KeptEmployee = Omit<CandidateHire, 'standing'>;
+
+type DeletedCandidateResult = {
+  readonly removedEmployeeNumbers: readonly string[];
+  readonly keptEmployees: readonly KeptEmployee[];
+};
+
+// "Alex Morgan was deleted. Their employee record (TE-TET-0008) stays, marked
+// inactive (Didn’t join)."
+const deletedMessage = (candidateName: string, result: DeletedCandidateResult): string => {
+  const parts = [`${candidateName} was deleted.`];
+  if (result.removedEmployeeNumbers.length > 0) {
+    parts.push(`Employee ID ${result.removedEmployeeNumbers.join(', ')} is free again.`);
+  }
+  for (const employee of result.keptEmployees) {
+    const exitType = toSeparationType(employee.exitType);
+    parts.push(
+      `Their employee record (${employee.employeeNumber}) stays, marked inactive${
+        exitType ? ` (${exitTypeLabels[exitType]})` : ''
+      }.`,
+    );
+  }
+  return parts.join(' ');
 };
 
 type ApplicationRecord = {
@@ -200,8 +243,20 @@ export const CandidatesPage = () => {
   const [withdrawOffer] = useMutation(WITHDRAW_OFFER_MUTATION);
   const [declineOffer] = useMutation(DECLINE_OFFER_MUTATION);
   const [deleteCandidateMutation, { loading: deletingCandidate }] = useMutation<{
-    readonly deleteCandidate: { readonly removedEmployeeNumbers: readonly string[] };
+    readonly deleteCandidate: DeletedCandidateResult;
   }>(DELETE_CANDIDATE_MUTATION);
+  const [checkDeletion, { loading: checkingDeletion }] = useLazyQuery<{
+    readonly candidateDeletionCheck: readonly CandidateHire[];
+  }>(CANDIDATE_DELETION_CHECK_QUERY, { fetchPolicy: 'network-only' });
+  // Deleting a candidate who is an employee now: asks why they are leaving.
+  // The prompt outlives `exitOpen` so the dialog keeps its text while closing.
+  const [exitPrompt, setExitPrompt] = useState<{
+    readonly candidate: CandidateDetail;
+    readonly employees: readonly CandidateHire[];
+  } | null>(null);
+  const [exitOpen, setExitOpen] = useState(false);
+  const [exitDraft, setExitDraft] = useState<EmployeeExitDraft>(() => emptyEmployeeExit('didNotJoin'));
+  const [exitError, setExitError] = useState<string | null>(null);
   const { user } = useAuth();
   // Same roles the API grants candidate:delete to.
   const canDeleteCandidates =
@@ -319,37 +374,86 @@ export const CandidatesPage = () => {
     void loadDetail({ variables: { id: candidateId } });
   };
 
+  const finishDelete = async (candidate: CandidateDetail, result: DeletedCandidateResult): Promise<void> => {
+    setSelectedId(null);
+    setDeletedNotice(deletedMessage(candidate.fullName, result));
+    await Promise.all([refetch(), refetchOffers(), refetchContracts()]);
+  };
+
   // Removes the candidate and everything about them. A hire that has not
-  // started is undone too; the API refuses (and says why) once anything has
-  // been recorded for them, such as check-ins, leave or a signed contract.
+  // started is undone too. Someone who is an employee now is never deleted:
+  // HR is told first, and they are made inactive with the reason HR gives
+  // (or, if already inactive, their employee record simply stays).
   const deleteCandidate = async (candidate: CandidateDetail): Promise<void> => {
-    const hired = offers.some(
-      (offer) =>
-        offer.hiredEmployeeId !== null &&
-        candidate.applications.some((application) => application.id === offer.applicationId),
-    );
+    setDeleteError(null);
+    setDeletedNotice(null);
+    let hires: readonly CandidateHire[];
+    try {
+      const check = await checkDeletion({ variables: { candidateId: candidate.id } });
+      if (check.error) throw check.error;
+      hires = check.data?.candidateDeletionCheck ?? [];
+    } catch (caught) {
+      setDeleteError(caught instanceof Error ? caught.message : 'Could not check the candidate');
+      return;
+    }
+
+    const employees = hires.filter((hire) => hire.standing === 'active');
+    if (employees.length > 0) {
+      setExitDraft(emptyEmployeeExit('didNotJoin'));
+      setExitError(null);
+      setExitPrompt({ candidate, employees });
+      setExitOpen(true);
+      return;
+    }
+
+    const inactive = hires.filter((hire) => hire.standing === 'inactive');
+    const unused = hires.some((hire) => hire.standing === 'unused');
     const confirmed = await confirm({
       title: `Delete ${candidate.fullName}?`,
-      body: hired
-        ? 'This removes their applications, offers, onboarding, documents and portal login. They have accepted an offer, so their employee record and employee ID are removed too. That only works while they have not started: nothing recorded for them yet, such as check-ins, leave, payslips or a signed contract. This cannot be undone.'
-        : 'This removes their applications, offers, onboarding, documents and portal login. This cannot be undone.',
+      body:
+        inactive.length > 0
+          ? `They are an employee (${inactive.map((hire) => hire.employeeNumber).join(', ')}) who is already inactive, so their employee record stays. This deletes their applications, offers, interviews and documents. This cannot be undone.`
+          : unused
+            ? 'This removes their applications, offers, onboarding, documents and portal login. They accepted an offer but have not started, so their employee record and employee ID are removed too. This cannot be undone.'
+            : 'This removes their applications, offers, onboarding, documents and portal login. This cannot be undone.',
       confirmLabel: 'Delete candidate',
       tone: 'danger',
     });
     if (!confirmed) return;
-    setDeleteError(null);
     try {
-      const result = await deleteCandidateMutation({ variables: { candidateId: candidate.id } });
-      const removed = result.data?.deleteCandidate.removedEmployeeNumbers ?? [];
-      setSelectedId(null);
-      setDeletedNotice(
-        removed.length > 0
-          ? `${candidate.fullName} was deleted, and employee ID ${removed.join(', ')} is free again.`
-          : `${candidate.fullName} was deleted.`,
-      );
-      await Promise.all([refetch(), refetchOffers(), refetchContracts()]);
+      const result = await deleteCandidateMutation({
+        variables: { candidateId: candidate.id, keepEmployees: inactive.length > 0 },
+      });
+      if (result.data) await finishDelete(candidate, result.data.deleteCandidate);
     } catch (caught) {
       setDeleteError(caught instanceof Error ? caught.message : 'Could not delete the candidate');
+    }
+  };
+
+  const closeExitPrompt = (): void => {
+    if (!deletingCandidate) setExitOpen(false);
+  };
+
+  const submitExit = async (event: FormEvent): Promise<void> => {
+    event.preventDefault();
+    if (!exitPrompt) return;
+    setExitError(null);
+    try {
+      const result = await deleteCandidateMutation({
+        variables: {
+          candidateId: exitPrompt.candidate.id,
+          keepEmployees: true,
+          employeeExit: {
+            type: exitDraft.type,
+            reason: exitDraft.reason.trim(),
+            lastWorkingDay: exitDraft.lastWorkingDay,
+          },
+        },
+      });
+      setExitOpen(false);
+      if (result.data) await finishDelete(exitPrompt.candidate, result.data.deleteCandidate);
+    } catch (caught) {
+      setExitError(caught instanceof Error ? caught.message : 'Could not make them inactive');
     }
   };
   const openCandidate = (candidate: CandidateRecord): void => openCandidateById(candidate.id);
@@ -963,11 +1067,11 @@ export const CandidatesPage = () => {
               <div className="record-panel-actions">
                 <button
                   className="button button-danger"
-                  disabled={deletingCandidate}
+                  disabled={deletingCandidate || checkingDeletion}
                   onClick={() => void deleteCandidate(detail)}
                   type="button"
                 >
-                  {deletingCandidate ? 'Deleting…' : 'Delete candidate'}
+                  {checkingDeletion ? 'Checking…' : deletingCandidate ? 'Deleting…' : 'Delete candidate'}
                 </button>
               </div>
             ) : null}
@@ -979,6 +1083,45 @@ export const CandidatesPage = () => {
           </section>
         ) : null}
       </SidePanel>
+
+      <Modal
+        isOpen={exitOpen}
+        onClose={closeExitPrompt}
+        title={exitPrompt ? `${exitPrompt.candidate.fullName} is an employee now` : 'Employee now'}
+        width="md"
+      >
+        {exitPrompt ? (
+          <>
+            <p className="page-subtitle">
+              Their employee record ({exitPrompt.employees.map((hire) => hire.employeeNumber).join(', ')})
+              can’t be deleted. Deleting the candidate makes them inactive instead: they can no
+              longer sign in, and their employee records and signed contract are kept. Their
+              applications, offers, interviews and documents are deleted.
+            </p>
+            {exitError ? (
+              <p className="auth-error" role="alert">
+                {exitError}
+              </p>
+            ) : null}
+            <form className="config-form" onSubmit={(event) => void submitExit(event)}>
+              <EmployeeExitFields idPrefix="candidate-exit" value={exitDraft} onChange={setExitDraft} />
+              <div className="page-actions">
+                <button
+                  className="button button-secondary"
+                  disabled={deletingCandidate}
+                  onClick={closeExitPrompt}
+                  type="button"
+                >
+                  Cancel
+                </button>
+                <button className="button button-danger" disabled={deletingCandidate} type="submit">
+                  {deletingCandidate ? 'Saving…' : 'Make inactive and delete'}
+                </button>
+              </div>
+            </form>
+          </>
+        ) : null}
+      </Modal>
     </section>
   );
 };

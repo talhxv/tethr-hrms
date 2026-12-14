@@ -3,6 +3,7 @@ import {
   APPLICATION_STAGES,
   JOB_EMPLOYMENT_TYPES,
   JOB_SALARY_PERIODS,
+  SEPARATION_TYPES,
 } from '@hrms/shared';
 import { Field, Float, Int, InputType } from '@nestjs/graphql';
 import {
@@ -17,9 +18,11 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
+  MinLength,
 } from 'class-validator';
 
 @InputType()
@@ -242,4 +245,23 @@ export class PublishHiringRequestInput {
   @IsOptional()
   @IsUUID()
   organizationId?: string | null;
+}
+
+// Why a hire who is an employee now is leaving, when deleting their candidate
+// record makes them inactive.
+@InputType()
+export class CandidateEmployeeExitInput {
+  @Field()
+  @IsIn([...SEPARATION_TYPES])
+  type!: string;
+
+  @Field()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(1000)
+  reason!: string;
+
+  @Field()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'lastWorkingDay must be an ISO date (YYYY-MM-DD)' })
+  lastWorkingDay!: string;
 }
