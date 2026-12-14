@@ -10236,39 +10236,13 @@ label.record-field-label {
   font-variant-numeric: tabular-nums;
 }
 
-.offer-money-unit,
-.offer-money-code {
+.offer-money-unit {
   display: flex;
   align-items: center;
   padding: 0 var(--hrms-space-3);
   color: var(--hrms-color-text-tertiary);
   font-size: var(--hrms-font-size-sm);
   white-space: nowrap;
-}
-
-.offer-money-code {
-  padding-right: 0;
-}
-
-.offer-money-small {
-  width: 168px;
-  height: 32px;
-}
-
-.offer-money-small .offer-money-amount {
-  font-size: var(--hrms-font-size-sm);
-}
-
-.offer-equivalent {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--hrms-space-2) var(--hrms-space-3);
-}
-
-.offer-equivalent label {
-  color: var(--hrms-color-text-secondary);
-  font-size: var(--hrms-font-size-xs);
 }
 
 .offer-form-row {

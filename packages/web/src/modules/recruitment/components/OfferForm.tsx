@@ -1,7 +1,6 @@
 import {
   EMPLOYMENT_BASES,
   OFFER_CURRENCIES,
-  otherOfferCurrency,
   type EmploymentBasis,
   type OfferCurrency,
 } from '@hrms/shared';
@@ -9,11 +8,12 @@ import { useRef, useState, type FormEvent } from 'react';
 
 import { focusFirstByName } from '../../../components/form/validation';
 
-// What the hiring board sends to createOffer. Salaries are monthly.
+// What the hiring board sends to createOffer. Salaries are monthly. The other
+// currency is not asked for here: the onboarding automation works it out.
 export type OfferFormValues = {
   readonly baseSalary: number;
   readonly salaryCurrency: OfferCurrency;
-  readonly equivalentMonthlySalary: number;
+  readonly equivalentMonthlySalary: number | null;
   readonly startDate: string;
   readonly probationDays: number | null;
   readonly noticePeriodDays: number | null;
@@ -44,16 +44,15 @@ const positive = (value: string): boolean => Number(value) > 0;
 const days = (value: string): string => `${value} day${value === '1' ? '' : 's'}`;
 
 /**
- * A new offer, in the order HR decides it: the monthly salary (with the same
- * figure in the other currency, since the letters print both), when they
- * start and how they are engaged, then the probation and notice terms, which
- * are usually the defaults and so stay folded away until changed.
+ * A new offer, in the order HR decides it: the monthly salary in the one
+ * currency HR picks, when they start and how they are engaged, then the
+ * probation and notice terms, which are usually the defaults and so stay
+ * folded away until changed.
  */
 export const OfferForm = ({ idPrefix, submitting, onSubmit, onCancel }: OfferFormProps) => {
   const formRef = useRef<HTMLFormElement>(null);
   const [currency, setCurrency] = useState<OfferCurrency>('USD');
   const [salary, setSalary] = useState('');
-  const [equivalent, setEquivalent] = useState('');
   const [startDate, setStartDate] = useState('');
   const [basis, setBasis] = useState<EmploymentBasis>('fullTime');
   const [partTimeFrom, setPartTimeFrom] = useState('');
@@ -65,14 +64,12 @@ export const OfferForm = ({ idPrefix, submitting, onSubmit, onCancel }: OfferFor
   // The fields the last submit found missing, marked invalid until fixed.
   const [invalid, setInvalid] = useState<readonly string[]>([]);
 
-  const other = otherOfferCurrency(currency) ?? 'PKR';
   const name = (field: string): string => `offer-${field}-${idPrefix}`;
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     const missing = [
       ...(positive(salary) ? [] : [{ field: 'salary', label: 'the monthly salary' }]),
-      ...(positive(equivalent) ? [] : [{ field: 'equivalent', label: `the salary in ${other}` }]),
       ...(startDate ? [] : [{ field: 'start', label: 'a start date' }]),
     ];
     setInvalid(missing.map((item) => item.field));
@@ -92,7 +89,7 @@ export const OfferForm = ({ idPrefix, submitting, onSubmit, onCancel }: OfferFor
       await onSubmit({
         baseSalary: Number(salary),
         salaryCurrency: currency,
-        equivalentMonthlySalary: Number(equivalent),
+        equivalentMonthlySalary: null,
         startDate,
         probationDays: probation === '' ? null : Number(probation),
         noticePeriodDays: notice === '' ? null : Number(notice),
@@ -154,30 +151,6 @@ export const OfferForm = ({ idPrefix, submitting, onSubmit, onCancel }: OfferFor
           />
           <span aria-hidden="true" className="offer-money-unit">
             / month
-          </span>
-        </div>
-        <div className="offer-equivalent">
-          <label htmlFor={name('equivalent')}>Same salary in {other}</label>
-          <div className="offer-money offer-money-small">
-            <span aria-hidden="true" className="offer-money-code">
-              {other}
-            </span>
-            <input
-              aria-describedby={name('equivalent-hint')}
-              autoComplete="off"
-              className="offer-money-amount"
-              aria-invalid={invalid.includes('equivalent') || undefined}
-              id={name('equivalent')}
-              inputMode="decimal"
-              min={1}
-              name={name('equivalent')}
-              type="number"
-              value={equivalent}
-              onChange={(event) => setEquivalent(event.target.value)}
-            />
-          </div>
-          <span className="offer-form-hint" id={name('equivalent-hint')}>
-            The letters print both.
           </span>
         </div>
       </div>
