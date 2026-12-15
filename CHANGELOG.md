@@ -8,6 +8,7 @@ Major features and changes, newest first.
 
 | Version | Release |
 |---|---|
+| 1.9.0 | Make inactive and smarter forms |
 | 1.8.0 | Portal link in the offer email |
 | 1.7.0 | Monthly offers and contract review |
 | 1.6.2 | Offer fix and safer deploys |
@@ -29,6 +30,36 @@ Major features and changes, newest first.
 | 0.1.0 | Workspaces and clients |
 
 ---
+
+## 1.9.0: Make inactive and smarter forms
+
+### Added
+- **Delete candidate** on the candidate panel, for Tethr admins and HR. It removes the candidate's applications, offers, onboarding, documents and portal login together. A hire that has not started is undone too, but only after every part of the HRMS confirms it holds no records for that person.
+- **Make inactive** on the employee profile, in a new **Leaving** section, for people who resigned, were let go, retired or never joined. HR gives a reason and the last working day, and the profile shows **Inactive · Resigned** and so on. A new **Didn't join** exit type skips the offboarding checklist. "Terminated" now reads "Inactive" across the app.
+- Deleting a candidate who is already an employee no longer removes the employee. The HRMS says they are an employee now and asks why they are leaving, their last working day and a reason. The employee is made inactive and only the hiring records are deleted; their record, onboarding and signed contract are kept.
+- The application status is a dropdown (Candidate, Shortlisted, Interview, Offer, Hired) that saves as soon as HR picks one, and the candidate list shows each person's status.
+- Form questions can depend on an earlier answer. A question that is not asked is never required, and any answer to it is dropped when the form is sent.
+
+### Changed
+- The onboarding form asks **"Do you have a Bank Al Habib account?"** first. **Yes** asks for the Bank Al Habib account number (a new question) and branch. **No** asks for the bank name and account number where the first salary is paid until the Bank Al Habib account is open.
+- The job application page looks like the onboarding form: the Tethr header, steps (About you, Experience, Salary and fit), a review step and an **Application sent** screen. It warns before a half-filled application is closed.
+- The offer form asks for the salary in one currency only. The onboarding automation works out the other figure for the letters.
+- Job postings no longer have **Team or client**. The workspace under **Hire into** already says who the role is for, and the careers page never showed it. Saving a posting clears any old value.
+
+### Fixed
+- **Delete candidate** failed with a payroll error for candidates who had accepted an offer, and nothing was deleted (QA-009).
+
+### Upgrade notes
+- Two migrations: `1793810000000-CandidateDeletePermission` and `1793820000000-ConditionalFormFields`. The second reshapes the bank questions on every existing onboarding form. Both were applied in production before the deploy (the second on 15 Dec). The API and web app were checked live on 16 Dec.
+
+### Known issues
+- A **No** answer to the Bank Al Habib question has no branch, so the salary account letter for those hires has no branch to print. Confirm with the automations team whether the letter needs one. If it does, add a "branch where you'll open the account" question to the **No** path.
+- The automation now works out the other currency's salary itself. Check on the next offer that the letters print both figures.
+- QA-008 (closing an onboarding leaves its offer active) and QA-004 (forgotten check-outs) are still open.
+
+### Operations notes
+- On 11 Dec a Tethr hire (TE-TET-0008) went from the application form through offer, contract and signing to active employee: the first full run of pre-hire onboarding in production. A PwrTech test hire on 10 Dec used the real number TE-PWR-0013 and was closed by HR; decide whether to reset the PwrTech number series.
+- From 15 Dec the database's query history shows 11 attempts to remove the new form column, the first about 15 seconds after the migration added it. All were rolled back, because the safeguard added after the 7 Dec incident makes the whole change fail. The pattern matches an old copy of the API with automatic schema changes on, as on 7 Dec. Nothing on the maintainer's laptop is connected to production. **Keep the safeguard** until the copy is found (Linear TET-310).
 
 ## 1.8.0: Portal link in the offer email
 

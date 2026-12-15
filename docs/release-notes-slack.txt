@@ -1,4 +1,13 @@
-:rocket: *Tethr HRMS release notes: v1.0.0 to v1.8.0*
+:rocket: *Tethr HRMS release notes: v1.0.0 to v1.9.0*
+
+*v1.9.0 · Make inactive and smarter forms*
+• *Delete candidate* on the candidate panel. If the person is already an employee, HR makes them inactive instead, with a reason and last working day
+• *Make inactive* on the employee profile, showing *Inactive · Resigned* and so on. Employees are never deleted
+• The application status is a dropdown that saves at once, and the candidate list shows each person's status
+• The onboarding form asks about Bank Al Habib first and only shows the bank questions that apply
+• The job application page now looks like the onboarding form
+• Offers ask for the salary in one currency, and *Team or client* is gone from job postings
+• Fixed: *Delete candidate* failing with a payroll error
 
 *v1.8.0 · Portal link in the offer email*
 • The candidate's portal link now goes in the first offer email, so that's the only email they need
