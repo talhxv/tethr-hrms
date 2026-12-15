@@ -17,7 +17,6 @@ const JOB_POSTING_FIELDS = gql`
     note
     employmentType
     location
-    department
     salaryMin
     salaryMax
     salaryCurrency

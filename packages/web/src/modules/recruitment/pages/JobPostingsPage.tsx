@@ -63,7 +63,6 @@ type JobPostingRecord = {
   readonly note: string | null;
   readonly employmentType: JobEmploymentType | null;
   readonly location: string | null;
-  readonly department: string | null;
   readonly salaryMin: number | null;
   readonly salaryMax: number | null;
   readonly salaryCurrency: string | null;
@@ -82,7 +81,6 @@ type ClientRecord = {
 
 type PostingDraft = {
   title: string;
-  department: string;
   employmentType: string;
   location: string;
   tagline: string;
@@ -131,7 +129,6 @@ const periodLabels: Record<JobSalaryPeriod, string> = {
 
 const emptyDraft = (): PostingDraft => ({
   title: '',
-  department: '',
   employmentType: 'fullTime',
   location: 'Remote',
   tagline: '',
@@ -152,7 +149,6 @@ const emptyDraft = (): PostingDraft => ({
 
 const draftFrom = (posting: JobPostingRecord): PostingDraft => ({
   title: posting.title,
-  department: posting.department ?? '',
   employmentType: posting.employmentType ?? '',
   location: posting.location ?? '',
   tagline: posting.tagline ?? '',
@@ -187,7 +183,6 @@ const toNumber = (text: string): number | null => {
 
 const contentInput = (draft: PostingDraft) => ({
   title: draft.title.trim(),
-  department: draft.department.trim() || null,
   employmentType: draft.employmentType || null,
   location: draft.location.trim() || null,
   tagline: draft.tagline.trim() || null,
@@ -362,7 +357,6 @@ export const JobPostingsPage = () => {
             {[
               posting.employmentType ? JOB_EMPLOYMENT_TYPE_LABELS[posting.employmentType] : null,
               posting.location,
-              posting.department,
             ]
               .filter(Boolean)
               .join(' · ') || '—'}
@@ -419,15 +413,6 @@ export const JobPostingsPage = () => {
           required
           type="text"
           value={draft.title}
-        />
-        <FieldRow
-          alwaysEditing
-          label="Team or client"
-          name="posting-department"
-          onChange={(value) => patch({ department: value })}
-          placeholder="Shown on the careers page"
-          type="text"
-          value={draft.department}
         />
         <FieldRow
           alwaysEditing
