@@ -1,4 +1,4 @@
-import { formatDate } from '@hrms/shared';
+import { formatDate, shownFormFields } from '@hrms/shared';
 
 import type { IntakeFormField, IntakeSubmissionAnswer } from './graphql/intake.operations';
 
@@ -245,11 +245,23 @@ export const buildIntakeReviewGroups = (
   groups: readonly IntakeFieldStepGroup[],
   answers: Readonly<Record<string, string>>,
   files: Readonly<Record<string, IntakeAnswerFile>>,
-): readonly IntakeReviewGroup[] =>
-  groups.map((group) => ({
+): readonly IntakeReviewGroup[] => {
+  const shown = new Set(
+    shownFormFields(
+      groups.flatMap((group) => group.fields),
+      answers,
+    ).map((field) => field.fieldKey),
+  );
+  // A question this respondent was not asked is left out, unless an answer to
+  // it was stored before it became conditional: HR still sees that answer.
+  const included = (field: IntakeFormField): boolean =>
+    shown.has(field.fieldKey) ||
+    (answers[field.fieldKey] ?? '').trim() !== '' ||
+    files[field.fieldKey] !== undefined;
+  return groups.map((group) => ({
     key: group.key,
     title: group.label,
-    entries: group.fields.map((field): IntakeReviewEntry => {
+    entries: group.fields.filter(included).map((field): IntakeReviewEntry => {
       if (field.type === 'file') {
         const file = files[field.fieldKey];
         return {
@@ -265,6 +277,48 @@ export const buildIntakeReviewGroups = (
       };
     }),
   }));
+};
+
+/**
+ * The groups with only the questions this respondent is asked, given their
+ * answers so far: a conditional field (the Bank Al Habib branch, say) appears
+ * once the answer it depends on matches. Steps keep their place even if one
+ * ends up empty, so the rail does not shift under the respondent.
+ */
+export const visibleIntakeGroups = (
+  groups: readonly IntakeFieldStepGroup[],
+  answers: Readonly<Record<string, string>>,
+): readonly IntakeFieldStepGroup[] => {
+  const shown = new Set(
+    shownFormFields(
+      groups.flatMap((group) => group.fields),
+      answers,
+    ).map((field) => field.fieldKey),
+  );
+  return groups.map((group) => ({
+    ...group,
+    fields: group.fields.filter((field) => shown.has(field.fieldKey)),
+  }));
+};
+
+/** What submitForm receives: answers and files for the asked questions only,
+ *  so an answer given before the respondent changed their mind is not sent. */
+export const intakeSubmissionInput = <TFile extends IntakeAnswerFile & { readonly fieldKey: string }>(
+  visibleGroups: readonly IntakeFieldStepGroup[],
+  answers: Readonly<Record<string, string>>,
+  files: Readonly<Record<string, TFile>>,
+): {
+  readonly answers: readonly { readonly fieldKey: string; readonly value: string }[];
+  readonly files: readonly TFile[];
+} => {
+  const asked = new Set(visibleGroups.flatMap((group) => group.fields.map((field) => field.fieldKey)));
+  return {
+    answers: Object.entries(answers)
+      .filter(([fieldKey, value]) => asked.has(fieldKey) && value.trim() !== '')
+      .map(([fieldKey, value]) => ({ fieldKey, value })),
+    files: Object.values(files).filter((file) => asked.has(file.fieldKey)),
+  };
+};
 
 /** Answers as the flat map the review builder wants. */
 export const intakeAnswersByKey = (

@@ -15,6 +15,10 @@ export const PUBLIC_FORM_QUERY = gql`
         sortOrder
         step
         helpText
+        showWhen {
+          fieldKey
+          equals
+        }
       }
     }
   }

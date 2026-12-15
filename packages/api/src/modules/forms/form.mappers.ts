@@ -22,6 +22,7 @@ export const toFormFieldView = (field: FormField): FormFieldView => ({
   step: field.step,
   mapsTo: field.mapsTo,
   helpText: field.helpText,
+  showWhen: field.showWhen ?? null,
 });
 
 export const toFormDefinitionView = (record: PublicForm): FormDefinitionView => ({
@@ -44,6 +45,7 @@ export const toPublicFormFieldView = (field: FormField): PublicFormFieldView => 
   sortOrder: field.sortOrder,
   step: field.step,
   helpText: field.helpText,
+  showWhen: field.showWhen ?? null,
 });
 
 export const toPublicFormView = (record: PublicForm): PublicFormView => ({

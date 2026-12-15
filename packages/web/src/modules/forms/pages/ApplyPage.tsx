@@ -30,7 +30,12 @@ import {
   SUBMIT_FORM_MUTATION,
 } from '../graphql/forms.operations';
 import type { IntakeFormField, IntakeUploadedFile } from '../graphql/intake.operations';
-import { buildIntakeReviewGroups, isIntakeStepSatisfied } from '../intakeSteps';
+import {
+  buildIntakeReviewGroups,
+  intakeSubmissionInput,
+  isIntakeStepSatisfied,
+  visibleIntakeGroups,
+} from '../intakeSteps';
 
 type PublicFormRecord = {
   readonly id: string;
@@ -87,12 +92,17 @@ export const ApplyPage = () => {
     ],
     [fieldGroups],
   );
+  // Only the questions this person is asked, given their answers so far.
+  const visibleGroups = useMemo(
+    () => visibleIntakeGroups(fieldGroups, answers),
+    [fieldGroups, answers],
+  );
   const stepValidity = useMemo(
     () => [
-      ...fieldGroups.map((group) => isIntakeStepSatisfied(group.fields, answers, files)),
+      ...visibleGroups.map((group) => isIntakeStepSatisfied(group.fields, answers, files)),
       true,
     ],
-    [fieldGroups, answers, files],
+    [visibleGroups, answers, files],
   );
   const { stepIndex, maxReachedIndex, stepValid, isLastStep, goToStep, goNext, goBack } =
     useOnboardingSteps(stepValidity);
@@ -176,7 +186,7 @@ export const ApplyPage = () => {
     }
     // The rail lets a candidate jump back to an earlier step and change it, so
     // every step is checked again before sending.
-    const incompleteIndex = fieldGroups.findIndex(
+    const incompleteIndex = visibleGroups.findIndex(
       (group) => !isIntakeStepSatisfied(group.fields, answers, files),
     );
     if (incompleteIndex >= 0) {
@@ -186,14 +196,13 @@ export const ApplyPage = () => {
     }
     setFormError(null);
     try {
+      const asked = intakeSubmissionInput(visibleGroups, answers, files);
       const result = await submitForm({
         variables: {
           input: {
             token,
-            answers: Object.entries(answers)
-              .filter(([, value]) => value.trim() !== '')
-              .map(([fieldKey, value]) => ({ fieldKey, value })),
-            files: Object.values(files).map((file) => ({ ...file })),
+            answers: asked.answers.map((answer) => ({ ...answer })),
+            files: asked.files.map((file) => ({ ...file })),
           },
         },
       });
@@ -272,7 +281,7 @@ export const ApplyPage = () => {
           </p>
         </div>
 
-        {fieldGroups.map((group, index) =>
+        {visibleGroups.map((group, index) =>
           stepIndex === index ? (
             <OnboardingCard key={group.key} note={group.hint} title={group.label}>
               {group.fields.map((field) => (
@@ -292,7 +301,7 @@ export const ApplyPage = () => {
 
         {isLastStep ? (
           <IntakeReview
-            groups={buildIntakeReviewGroups(fieldGroups, answers, files)}
+            groups={buildIntakeReviewGroups(visibleGroups, answers, files)}
             onEditGroup={(groupIndex) => goToStep(groupIndex)}
           />
         ) : null}

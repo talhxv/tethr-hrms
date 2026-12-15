@@ -29,6 +29,7 @@ const makeField = (overrides: Partial<FormField>): FormField =>
     step: null,
     mapsTo: null,
     helpText: null,
+    showWhen: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
@@ -225,7 +226,7 @@ describe('FormsService', () => {
     expect(created.form.slug).toBe('employee-intake');
     expect(created.form.target).toBe('employeeIntake');
     expect(created.form.status).toBe('published');
-    expect(created.fields).toHaveLength(23);
+    expect(created.fields).toHaveLength(24);
 
     const existing = buildService({
       existingForm: {
@@ -295,6 +296,110 @@ describe('FormsService', () => {
 
     // Every field carries a 1-based step: the intake form is multi-step.
     expect(created.fields.every((field) => field.step !== null && field.step >= 1)).toBe(true);
+
+    // Bank: the Bank Al Habib question first. "Yes" asks for that account,
+    // "No" for the account the first salary goes to until it opens.
+    const hasAccount = { fieldKey: 'hasBankAlHabibAccount', equals: 'Yes' };
+    const noAccount = { fieldKey: 'hasBankAlHabibAccount', equals: 'No' };
+    const keys = created.fields.map((field) => field.fieldKey);
+    expect(keys.slice(keys.indexOf('hasBankAlHabibAccount'), keys.indexOf('bankAccountNumber') + 1)).toEqual([
+      'hasBankAlHabibAccount',
+      'bankAlHabibAccountNumber',
+      'bankBranchAddress',
+      'bankBranchCode',
+      'bankName',
+      'bankAccountNumber',
+    ]);
+    expect(byKey.get('hasBankAlHabibAccount')?.showWhen).toBeNull();
+    expect(byKey.get('bankAlHabibAccountNumber')).toMatchObject({ required: true, showWhen: hasAccount });
+    expect(byKey.get('bankBranchAddress')?.showWhen).toEqual(hasAccount);
+    expect(byKey.get('bankBranchCode')?.showWhen).toEqual(hasAccount);
+    expect(byKey.get('bankName')?.showWhen).toEqual(noAccount);
+    expect(byKey.get('bankAccountNumber')?.showWhen).toEqual(noAccount);
+  });
+
+  it('refuses a field that depends on a later or unknown field', async () => {
+    const { service } = buildService();
+    await expect(
+      service.createForm({
+        name: 'Bank details',
+        slug: 'bank-details',
+        fields: [
+          {
+            fieldKey: 'bankBranchCode',
+            label: 'Branch code',
+            type: 'text',
+            showWhen: { fieldKey: 'hasAccount', equals: 'Yes' },
+          },
+          { fieldKey: 'hasAccount', label: 'Has account', type: 'select', options: ['Yes', 'No'] },
+        ],
+      }),
+    ).rejects.toThrow('A field can only depend on an earlier field');
+  });
+
+  it('skips questions the respondent was not asked and drops their answers', async () => {
+    const intake = {
+      id: FORM,
+      organizationId: ORGANIZATION,
+      name: 'Employee onboarding intake',
+      slug: 'employee-intake',
+      status: 'published' as const,
+      target: 'employeeIntake' as const,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    } as FormDefinition;
+    const hasAccount = { fieldKey: 'hasBankAlHabibAccount', equals: 'Yes' };
+    const { service, manager } = buildService({
+      existingForm: intake,
+      fields: [
+        makeField({ fieldKey: 'bankName', label: 'Bank name', required: true }),
+        makeField({
+          fieldKey: 'hasBankAlHabibAccount',
+          label: 'Do you have a Bank Al Habib account?',
+          type: 'select',
+          options: ['Yes', 'No'],
+          required: true,
+          sortOrder: 1,
+        }),
+        makeField({
+          fieldKey: 'bankBranchCode',
+          label: 'Bank Al Habib branch code',
+          required: true,
+          sortOrder: 2,
+          showWhen: hasAccount,
+        }),
+      ],
+    });
+
+    // No account: the required branch code is not asked, and a stale answer
+    // from before they switched to "No" is not stored.
+    await service.submitForm({
+      formId: FORM,
+      data: {
+        answers: { bankName: 'Meezan Bank', hasBankAlHabibAccount: 'No', bankBranchCode: '0042' },
+        files: [],
+        metadata: {},
+      },
+      rateLimitKey: 'no-account',
+    });
+    expect(manager.save).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        answers: { bankName: 'Meezan Bank', hasBankAlHabibAccount: 'No' },
+      }),
+    );
+
+    // With an account, the branch code is asked and required.
+    await expect(
+      service.submitForm({
+        formId: FORM,
+        data: {
+          answers: { bankName: 'Bank Al Habib', hasBankAlHabibAccount: 'Yes' },
+          files: [],
+          metadata: {},
+        },
+        rateLimitKey: 'has-account',
+      }),
+    ).rejects.toThrow('Bank Al Habib branch code is required');
   });
 
   it('lists a form\'s submissions newest first through the scoped repository', async () => {

@@ -1,5 +1,15 @@
 import { Field, ID, Int, ObjectType } from '@nestjs/graphql';
 
+// Ask a field only when another field's answer equals `equals`.
+@ObjectType('FormFieldCondition')
+export class FormFieldConditionView {
+  @Field()
+  fieldKey!: string;
+
+  @Field()
+  equals!: string;
+}
+
 @ObjectType('FormField')
 export class FormFieldView {
   @Field(() => ID)
@@ -31,6 +41,9 @@ export class FormFieldView {
 
   @Field(() => String, { nullable: true })
   helpText!: string | null;
+
+  @Field(() => FormFieldConditionView, { nullable: true })
+  showWhen!: FormFieldConditionView | null;
 }
 
 @ObjectType('FormDefinition')
@@ -90,6 +103,9 @@ export class PublicFormFieldView {
 
   @Field(() => String, { nullable: true })
   helpText!: string | null;
+
+  @Field(() => FormFieldConditionView, { nullable: true })
+  showWhen!: FormFieldConditionView | null;
 }
 
 @ObjectType('PublicForm')

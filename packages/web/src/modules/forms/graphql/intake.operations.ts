@@ -1,5 +1,5 @@
 import { gql } from '@apollo/client';
-import type { FormFieldType, FormTarget } from '@hrms/shared';
+import type { FormFieldCondition, FormFieldType, FormTarget } from '@hrms/shared';
 
 // The employee-intake contract, web side. The public link surface reuses the
 // application form's flow (formByLink → prepareFormFileUpload → submitForm),
@@ -24,6 +24,8 @@ export type IntakeFormField = {
   readonly sortOrder: number;
   readonly step: number | null;
   readonly helpText: string | null;
+  // Asked only when another answer matches; null means always asked.
+  readonly showWhen: FormFieldCondition | null;
 };
 
 export type IntakeFormRecord = {
@@ -97,6 +99,10 @@ const INTAKE_MANAGER_FORM_FIELDS = gql`
     sortOrder
     step
     helpText
+    showWhen {
+      fieldKey
+      equals
+    }
   }
 `;
 
@@ -120,6 +126,10 @@ export const INTAKE_FORM_BY_LINK_QUERY = gql`
         sortOrder
         step
         helpText
+        showWhen {
+          fieldKey
+          equals
+        }
       }
     }
   }

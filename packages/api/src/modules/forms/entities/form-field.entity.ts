@@ -1,4 +1,4 @@
-import type { FormFieldType } from '@hrms/shared';
+import type { FormFieldCondition, FormFieldType } from '@hrms/shared';
 import { Column, Entity, Index } from 'typeorm';
 
 import { TenantScopedEntity } from '../../../core/database/entities/tenant-scoped.entity';
@@ -41,4 +41,8 @@ export class FormField extends TenantScopedEntity {
 
   @Column({ type: 'text', nullable: true })
   helpText!: string | null;
+
+  // Ask this field only when another field's answer matches; null means always.
+  @Column({ type: 'jsonb', nullable: true })
+  showWhen!: FormFieldCondition | null;
 }

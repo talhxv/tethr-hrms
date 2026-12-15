@@ -1,5 +1,7 @@
 import {
+  shownFormFields,
   toId,
+  type FormFieldCondition,
   type FormFieldType,
   type FormId,
   type FormSubmissionId,
@@ -41,6 +43,7 @@ export type CreateFormFieldData = {
   readonly mapsTo?: string | null;
   readonly helpText?: string | null;
   readonly step?: number | null;
+  readonly showWhen?: FormFieldCondition | null;
 };
 
 export type CreateFormData = {
@@ -113,6 +116,18 @@ const APPLICATION_FORM_FIELDS: readonly CreateFormFieldData[] = [
   { fieldKey: 'coverNote', label: "Tell us why you're a good fit", type: 'textarea', mapsTo: 'application.coverNote' },
 ];
 
+// Tethr pays salaries into Bank Al Habib. Someone with an account there is paid
+// into it, so only its details are asked; someone without one gives the bank
+// account their first salary goes to while their Bank Al Habib account opens.
+const HAS_BANK_AL_HABIB_ACCOUNT: FormFieldCondition = {
+  fieldKey: 'hasBankAlHabibAccount',
+  equals: 'Yes',
+};
+const NO_BANK_AL_HABIB_ACCOUNT: FormFieldCondition = {
+  fieldKey: 'hasBankAlHabibAccount',
+  equals: 'No',
+};
+
 // The employee onboarding intake form's template (four steps, mirroring the
 // Google Form it replaces). `mapsTo` uses the `employee.` convention exactly
 // where EmployeeService.create takes the fact (firstName, lastName,
@@ -138,9 +153,6 @@ const EMPLOYEE_INTAKE_FORM_FIELDS: readonly CreateFormFieldData[] = [
   { fieldKey: 'emergencyContactName', label: 'Emergency contact name', type: 'text', required: true, step: 3 },
   { fieldKey: 'emergencyContactRelation', label: 'Emergency contact relation', type: 'text', required: true, step: 3 },
   { fieldKey: 'emergencyContactPhoneNumber', label: 'Emergency contact phone number', type: 'phone', required: true, step: 3 },
-  { fieldKey: 'bankName', label: 'Bank name', type: 'text', required: true, step: 3 },
-  { fieldKey: 'bankAccountNumber', label: 'Bank account number', type: 'text', required: true, step: 3 },
-  // The salary account opening letter (Bank Al Habib) needs these.
   {
     fieldKey: 'hasBankAlHabibAccount',
     label: 'Do you have a Bank Al Habib account?',
@@ -149,20 +161,75 @@ const EMPLOYEE_INTAKE_FORM_FIELDS: readonly CreateFormFieldData[] = [
     required: true,
     step: 3,
   },
+  // With a Bank Al Habib account: where the salary is paid.
+  {
+    fieldKey: 'bankAlHabibAccountNumber',
+    label: 'Bank Al Habib account number',
+    type: 'text',
+    required: true,
+    helpText: 'Your salary is paid into this account.',
+    step: 3,
+    showWhen: HAS_BANK_AL_HABIB_ACCOUNT,
+  },
   {
     fieldKey: 'bankBranchAddress',
     label: 'Bank Al Habib branch address',
     type: 'text',
-    helpText: 'The branch where you hold, or will open, your salary account.',
+    helpText: 'The branch where you hold your account.',
     step: 3,
+    showWhen: HAS_BANK_AL_HABIB_ACCOUNT,
   },
-  { fieldKey: 'bankBranchCode', label: 'Bank Al Habib branch code', type: 'text', step: 3 },
+  {
+    fieldKey: 'bankBranchCode',
+    label: 'Bank Al Habib branch code',
+    type: 'text',
+    step: 3,
+    showWhen: HAS_BANK_AL_HABIB_ACCOUNT,
+  },
+  // Without one: the account their first salary goes to until it is open.
+  {
+    fieldKey: 'bankName',
+    label: 'Bank name',
+    type: 'text',
+    required: true,
+    helpText: 'Your first salary is paid here until your Bank Al Habib account is open.',
+    step: 3,
+    showWhen: NO_BANK_AL_HABIB_ACCOUNT,
+  },
+  {
+    fieldKey: 'bankAccountNumber',
+    label: 'Bank account number',
+    type: 'text',
+    required: true,
+    step: 3,
+    showWhen: NO_BANK_AL_HABIB_ACCOUNT,
+  },
   // Step 4 — documents and start.
   { fieldKey: 'curriculumVitae', label: 'Curriculum vitae (CV)', type: 'file', step: 4 },
   { fieldKey: 'idDocument', label: 'ID document', type: 'file', step: 4 },
   { fieldKey: 'expectedStartDate', label: 'Expected start date', type: 'date', mapsTo: 'employee.hireDate', step: 4 },
   { fieldKey: 'notes', label: 'Notes', type: 'textarea', step: 4 },
 ];
+
+// Drops answers and files for questions the respondent was not asked (a
+// conditional field whose condition their answers do not meet), so a stale
+// answer from before they changed their mind is never stored. Answers to keys
+// the form does not have are kept, for validation to reject.
+const withoutHiddenAnswers = (
+  fields: readonly FormField[],
+  data: SubmitFormData,
+): SubmitFormData => {
+  const known = new Set(fields.map((field) => field.fieldKey));
+  const shown = new Set(shownFormFields(fields, data.answers).map((field) => field.fieldKey));
+  const asked = (fieldKey: string): boolean => !known.has(fieldKey) || shown.has(fieldKey);
+  return {
+    ...data,
+    answers: Object.fromEntries(
+      Object.entries(data.answers).filter(([fieldKey]) => asked(fieldKey)),
+    ),
+    files: data.files.filter((file) => asked(file.fieldKey)),
+  };
+};
 
 // The generic form engine. Definitions, fields and submissions are ordinary
 // tenant-scoped records; the public surface is the resolver's job (it verifies
@@ -193,8 +260,17 @@ export class FormsService {
     if (!name) {
       throw new ValidationFailedError('A form needs a name');
     }
-    for (const field of input.fields) {
+    for (const [index, field] of input.fields.entries()) {
       this.assertFieldDefinition(field);
+      const condition = field.showWhen;
+      if (
+        condition &&
+        !input.fields.slice(0, index).some((earlier) => earlier.fieldKey === condition.fieldKey)
+      ) {
+        throw new ValidationFailedError('A field can only depend on an earlier field', {
+          fieldKey: field.fieldKey,
+        });
+      }
     }
     const form = await this.forms.save(
       this.forms.create({
@@ -220,6 +296,7 @@ export class FormsService {
             mapsTo: field.mapsTo ?? null,
             helpText: field.helpText ?? null,
             step: field.step ?? null,
+            showWhen: field.showWhen ?? null,
           }),
         ),
       );
@@ -331,8 +408,9 @@ export class FormsService {
       RATE_LIMIT_WINDOW_MS,
     );
     const publicForm = await this.getPublicForm(input.formId);
-    this.validateSubmission(publicForm.fields, input.data);
-    const tickets = await this.verifyUploadTickets(publicForm.fields, input.data);
+    const data = withoutHiddenAnswers(publicForm.fields, input.data);
+    this.validateSubmission(publicForm.fields, data);
+    const tickets = await this.verifyUploadTickets(publicForm.fields, data);
 
     // Claim every ticket and insert the submission in one transaction: a ticket
     // can back exactly one submission even under concurrent requests. The
@@ -357,8 +435,8 @@ export class FormsService {
         manager.create(FormSubmission, {
           organizationId,
           formId: input.formId,
-          answers: { ...input.data.answers },
-          files: [...input.data.files],
+          answers: { ...data.answers },
+          files: [...data.files],
           submittedAt: new Date(),
           status: 'pending',
           statusReason: null,
@@ -435,6 +513,7 @@ export class FormsService {
           mapsTo: template.mapsTo ?? null,
           helpText: template.helpText ?? null,
           step: template.step ?? null,
+          showWhen: template.showWhen ?? null,
         }),
       );
     }
@@ -592,7 +671,8 @@ export class FormsService {
         throw new ValidationFailedError('File must be between 1 byte and 10 MB');
       }
     }
-    for (const field of fields) {
+    // A question the respondent was not asked cannot be required of them.
+    for (const field of shownFormFields(fields, data.answers)) {
       if (!field.required) continue;
       if (field.type === 'file') {
         if (!data.files.some((file) => file.fieldKey === field.fieldKey)) {

@@ -24,7 +24,13 @@ import {
   type IntakeFormRecord,
   type IntakeUploadedFile,
 } from '../graphql/intake.operations';
-import { buildIntakeReviewGroups, groupIntakeFields, isIntakeStepSatisfied } from '../intakeSteps';
+import {
+  buildIntakeReviewGroups,
+  groupIntakeFields,
+  intakeSubmissionInput,
+  isIntakeStepSatisfied,
+  visibleIntakeGroups,
+} from '../intakeSteps';
 
 type SubmitReceipt = {
   readonly id: string;
@@ -83,12 +89,17 @@ export const EmployeeIntakePage = ({ token: tokenProp, afterSubmit }: EmployeeIn
     ],
     [fieldGroups],
   );
+  // Only the questions this person is asked, given their answers so far.
+  const visibleGroups = useMemo(
+    () => visibleIntakeGroups(fieldGroups, answers),
+    [fieldGroups, answers],
+  );
   const stepValidity = useMemo(
     () => [
-      ...fieldGroups.map((group) => isIntakeStepSatisfied(group.fields, answers, files)),
+      ...visibleGroups.map((group) => isIntakeStepSatisfied(group.fields, answers, files)),
       true,
     ],
-    [fieldGroups, answers, files],
+    [visibleGroups, answers, files],
   );
   const { stepIndex, maxReachedIndex, stepValid, isLastStep, goToStep, goNext, goBack } =
     useOnboardingSteps(stepValidity);
@@ -164,7 +175,7 @@ export const EmployeeIntakePage = ({ token: tokenProp, afterSubmit }: EmployeeIn
     // step and then forward again — so an earlier group can have gone
     // incomplete after the fact. Re-check every group before sending and land
     // the user on the first one that needs them.
-    const incompleteIndex = fieldGroups.findIndex(
+    const incompleteIndex = visibleGroups.findIndex(
       (group) => !isIntakeStepSatisfied(group.fields, answers, files),
     );
     if (incompleteIndex >= 0) {
@@ -174,14 +185,13 @@ export const EmployeeIntakePage = ({ token: tokenProp, afterSubmit }: EmployeeIn
     }
     setFormError(null);
     try {
+      const asked = intakeSubmissionInput(visibleGroups, answers, files);
       const result = await submitForm({
         variables: {
           input: {
             token,
-            answers: Object.entries(answers)
-              .filter(([, value]) => value.trim() !== '')
-              .map(([fieldKey, value]) => ({ fieldKey, value })),
-            files: Object.values(files).map((file) => ({ ...file })),
+            answers: asked.answers.map((answer) => ({ ...answer })),
+            files: asked.files.map((file) => ({ ...file })),
           },
         },
       });
@@ -266,7 +276,7 @@ export const EmployeeIntakePage = ({ token: tokenProp, afterSubmit }: EmployeeIn
           </p>
         </div>
 
-        {fieldGroups.map((group, index) =>
+        {visibleGroups.map((group, index) =>
           stepIndex === index ? (
             <OnboardingCard key={group.key} note={group.hint} title={group.label}>
               {group.fields.map((field) => (
@@ -286,7 +296,7 @@ export const EmployeeIntakePage = ({ token: tokenProp, afterSubmit }: EmployeeIn
 
         {isLastStep ? (
           <IntakeReview
-            groups={buildIntakeReviewGroups(fieldGroups, answers, files)}
+            groups={buildIntakeReviewGroups(visibleGroups, answers, files)}
             onEditGroup={(groupIndex) => goToStep(groupIndex)}
           />
         ) : null}
