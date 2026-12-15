@@ -13,6 +13,7 @@ export const PUBLIC_FORM_QUERY = gql`
         required
         options
         sortOrder
+        step
         helpText
       }
     }

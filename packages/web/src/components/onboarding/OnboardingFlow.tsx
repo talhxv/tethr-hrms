@@ -113,6 +113,8 @@ type OnboardingFlowProps = {
   readonly isLastStep: boolean;
   readonly submitting: boolean;
   readonly submitLabel: string;
+  /** What the submit button says while the request runs. */
+  readonly submittingLabel?: string;
   readonly formError: string | null;
   readonly helpContent: ReactNode;
   readonly children: ReactNode;
@@ -133,6 +135,7 @@ export const OnboardingFlow = ({
   isLastStep,
   submitting,
   submitLabel,
+  submittingLabel = 'Saving…',
   formError,
   helpContent,
   children,
@@ -270,7 +273,7 @@ export const OnboardingFlow = ({
           <button className="button button-primary" disabled={submitting} type="submit">
             {isLastStep ? (
               submitting ? (
-                'Saving…'
+                submittingLabel
               ) : (
                 submitLabel
               )
