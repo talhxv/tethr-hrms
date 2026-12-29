@@ -10,6 +10,7 @@ import {
   IconUsersGroup,
 } from '@tabler/icons-react';
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 
 import { useQuery } from '../../../app/apollo-hooks';
 import { StatusChip } from '../../../components/chip/StatusChip';
@@ -25,6 +26,7 @@ import { Tooltip } from '../../../components/tooltip/Tooltip';
 import { useListView } from '../../../components/view-bar/useListView';
 import { ViewBar } from '../../../components/view-bar/ViewBar';
 import { useTheme } from '../../../providers/theme/useTheme';
+import { CLIENTS_QUERY } from '../../clients/graphql/client.operations';
 import { JOB_POSTINGS_QUERY } from '../graphql/ats.operations';
 import {
   CLOSE_SHORTLIST_MUTATION,
@@ -38,6 +40,14 @@ type PostingRecord = {
   readonly id: string;
   readonly title: string;
   readonly isPublished: boolean;
+  // The workspace the hire lands in: a client's, or Tethr's own.
+  readonly sourceOrganizationId: string;
+};
+
+type ClientRecord = {
+  readonly id: string;
+  readonly name: string;
+  readonly workspaces: readonly { readonly id: string; readonly displayName: string }[];
 };
 
 type EntryRecord = {
@@ -78,7 +88,7 @@ type ApplicationOption = {
 
 const statusLabels: Record<ShortlistRecord['status'], string> = {
   draft: 'Draft',
-  presented: 'Presented',
+  presented: 'Sent to client',
   feedbackReceived: 'Feedback received',
   closed: 'Closed',
 };
@@ -101,6 +111,9 @@ const decisionColors: Record<EntryRecord['clientDecision'], MainColorName> = {
   interested: 'green',
   rejected: 'red',
 };
+
+const candidateCountLabel = (count: number): string =>
+  count === 1 ? '1 candidate' : `${count} candidates`;
 
 export const ShortlistsPage = () => {
   const { theme } = useTheme();
@@ -127,6 +140,31 @@ export const ShortlistsPage = () => {
   });
   const shortlists = shortlistsData?.shortlists ?? [];
   const selectedPosting = postings.find((posting) => posting.id === selectedPostingId) ?? null;
+  const {
+    data: clientsData,
+    loading: clientsLoading,
+    error: clientsError,
+  } = useQuery<{ readonly clients: readonly ClientRecord[] }>(CLIENTS_QUERY);
+  const clientNameByWorkspace = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const client of clientsData?.clients ?? []) {
+      for (const workspace of client.workspaces) {
+        names.set(
+          workspace.id,
+          client.workspaces.length > 1 ? `${client.name} (${workspace.displayName})` : client.name,
+        );
+      }
+    }
+    return names;
+  }, [clientsData]);
+  // Only call a role Tethr's own once the client list has loaded: a slow or
+  // failed lookup must never hide the send step for a real client's role.
+  const clientsKnown = !clientsLoading && !clientsError && clientsData !== undefined;
+  const selectedClientName = selectedPosting
+    ? (clientNameByWorkspace.get(selectedPosting.sourceOrganizationId) ?? null)
+    : null;
+  const isOwnRole = clientsKnown && selectedPosting !== null && selectedClientName === null;
+  const clientSubject = selectedClientName ?? 'The client';
   const [loadApplications, { data: applicationsData, loading: applicationsLoading }] =
     useLazyQuery<{ readonly postingApplications: readonly ApplicationOption[] }>(
       POSTING_APPLICATIONS_QUERY,
@@ -139,11 +177,12 @@ export const ShortlistsPage = () => {
   const [building, setBuilding] = useState(false);
   const [selectedApplicationIds, setSelectedApplicationIds] = useState<readonly string[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const view = useListView({ routeKey: '/hiring/shortlists' });
   const selectedShortlist = shortlists.find((entry) => entry.id === selectedShortlistId) ?? null;
 
   const openBuilder = (): void => {
-    if (selectedPostingId === '') return;
+    if (selectedPostingId === '' || isOwnRole) return;
     setBuilding(true);
     setSelectedApplicationIds([]);
     setFormError(null);
@@ -177,26 +216,66 @@ export const ShortlistsPage = () => {
   };
 
   const onPresent = async (shortlist: ShortlistRecord): Promise<void> => {
-    await presentShortlist({ variables: { input: { shortlistId: shortlist.id } } });
-    await refetch();
+    const count = shortlist.entries.length;
+    const confirmed = await confirm({
+      title: `Send round ${shortlist.roundNumber} to ${selectedClientName ?? 'the client'}?`,
+      body: `${clientSubject} will see ${
+        count === 1 ? 'this candidate' : `these ${count} candidates`
+      } under Hiring requests and can mark each one Interested or Not interested. The HRMS doesn't notify them, so let them know it's ready.`,
+      confirmLabel: 'Send to client',
+    });
+    if (!confirmed) return;
+    try {
+      await presentShortlist({ variables: { input: { shortlistId: shortlist.id } } });
+      setActionError(null);
+      await refetch();
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : 'Could not send the round');
+    }
   };
 
   const onClose = async (shortlist: ShortlistRecord): Promise<void> => {
     const confirmed = await confirm({
-      title: 'Close this shortlist?',
-      body: 'The client verdicts become final and no further decisions can be recorded.',
-      confirmLabel: 'Close',
+      title: `Close round ${shortlist.roundNumber}?`,
+      body: `${clientSubject} can no longer change their answers.`,
+      confirmLabel: 'Close round',
       tone: 'danger',
     });
     if (!confirmed) return;
-    await closeShortlist({ variables: { input: { shortlistId: shortlist.id } } });
-    await refetch();
+    try {
+      await closeShortlist({ variables: { input: { shortlistId: shortlist.id } } });
+      setActionError(null);
+      await refetch();
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : 'Could not close the round');
+    }
   };
 
   const interestedCount = (shortlist: ShortlistRecord): number =>
     shortlist.entries.filter((entry) => entry.clientDecision === 'interested').length;
   const rejectedCount = (shortlist: ShortlistRecord): number =>
     shortlist.entries.filter((entry) => entry.clientDecision === 'rejected').length;
+  const answeredCount = (shortlist: ShortlistRecord): number =>
+    interestedCount(shortlist) + rejectedCount(shortlist);
+  const isOpenForAnswers = (shortlist: ShortlistRecord): boolean =>
+    shortlist.status === 'presented' || shortlist.status === 'feedbackReceived';
+
+  // One line on where the round stands and what happens next, in the panel.
+  const roundNote = (shortlist: ShortlistRecord): string => {
+    if (isOwnRole) {
+      return "This role is for Tethr's own team, so no client will see this round.";
+    }
+    switch (shortlist.status) {
+      case 'draft':
+        return `Not sent yet. ${clientSubject} can't see this round until you send it.`;
+      case 'presented':
+        return `Sent to ${selectedClientName ?? 'the client'}. They see it under Hiring requests and mark each candidate Interested or Not interested. The HRMS doesn't notify them, so let them know.`;
+      case 'feedbackReceived':
+        return `${clientSubject} has started answering. Close the round once you have what you need.`;
+      case 'closed':
+        return "Closed. The client's answers are final.";
+    }
+  };
 
   const columns: readonly ColumnDefinition<ShortlistRecord>[] = [
     {
@@ -210,11 +289,11 @@ export const ShortlistsPage = () => {
     {
       key: 'candidates',
       header: 'Candidates',
-      width: '32%',
+      width: '24%',
       sortValue: (shortlist) => shortlist.entries.length,
       render: (shortlist) => (
         <>
-          <div className="employee-primary">{shortlist.entries.length} presented</div>
+          <div className="employee-primary">{candidateCountLabel(shortlist.entries.length)}</div>
           <div className="employee-secondary">
             {shortlist.entries.map((entry) => entry.candidateName).join(', ')}
           </div>
@@ -224,7 +303,7 @@ export const ShortlistsPage = () => {
     {
       key: 'status',
       header: 'Status',
-      width: '16%',
+      width: '18%',
       hideable: false,
       sortValue: (shortlist) => shortlist.status,
       render: (shortlist) => (
@@ -233,19 +312,28 @@ export const ShortlistsPage = () => {
     },
     {
       key: 'feedback',
-      header: 'Client feedback',
-      width: '16%',
-      sortValue: (shortlist) => interestedCount(shortlist),
-      render: (shortlist) => (
-        <>
-          <div>{interestedCount(shortlist)} interested</div>
-          <div className="employee-secondary">{rejectedCount(shortlist)} not interested</div>
-        </>
-      ),
+      header: 'Client answers',
+      width: '18%',
+      sortValue: (shortlist) => answeredCount(shortlist),
+      render: (shortlist) =>
+        isOwnRole ? (
+          <span className="employee-secondary">No client</span>
+        ) : shortlist.status === 'draft' ? (
+          <span className="employee-secondary">Not sent yet</span>
+        ) : (
+          <>
+            <div className="tabular-nums">
+              {answeredCount(shortlist)} of {shortlist.entries.length} answered
+            </div>
+            <div className="employee-secondary tabular-nums">
+              {interestedCount(shortlist)} interested · {rejectedCount(shortlist)} not interested
+            </div>
+          </>
+        ),
     },
     {
       key: 'presented',
-      header: 'Presented',
+      header: 'Sent on',
       width: '14%',
       sortValue: (shortlist) => shortlist.presentedAt ?? '',
       render: (shortlist) => formatDate(shortlist.presentedAt),
@@ -253,11 +341,11 @@ export const ShortlistsPage = () => {
     {
       key: 'actions',
       header: '',
-      width: '12%',
+      width: '16%',
       align: 'right',
       render: (shortlist) => (
         <div className="record-inline-actions">
-          {shortlist.status === 'draft' ? (
+          {shortlist.status === 'draft' && !isOwnRole ? (
             <button
               className="button button-secondary"
               disabled={presenting}
@@ -267,10 +355,10 @@ export const ShortlistsPage = () => {
               }}
               type="button"
             >
-              Present
+              Send to client
             </button>
           ) : null}
-          {shortlist.status === 'presented' || shortlist.status === 'feedbackReceived' ? (
+          {isOpenForAnswers(shortlist) ? (
             <button
               className="button button-secondary"
               disabled={closing}
@@ -280,7 +368,7 @@ export const ShortlistsPage = () => {
               }}
               type="button"
             >
-              Close
+              Close round
             </button>
           ) : null}
         </div>
@@ -302,7 +390,8 @@ export const ShortlistsPage = () => {
               Shortlists
             </h1>
             <p className="page-subtitle">
-              Present candidates to the client in rounds and collect their verdicts.
+              Send candidates to a client in rounds. The client marks each one Interested or Not
+              interested.
             </p>
           </div>
           <div className="page-actions">
@@ -333,7 +422,7 @@ export const ShortlistsPage = () => {
             </Tooltip>
             <button
               className="button button-primary"
-              disabled={selectedPostingId === ''}
+              disabled={selectedPostingId === '' || isOwnRole}
               onClick={openBuilder}
               type="button"
             >
@@ -342,6 +431,25 @@ export const ShortlistsPage = () => {
             </button>
           </div>
         </header>
+
+        {isOwnRole ? (
+          <p className="request-note shortlist-role-note">
+            This role is for Tethr's own team, so there's no client to send rounds to. To move a
+            candidate along, change their status in{' '}
+            <Link to="/hiring/candidates">Candidates</Link>.
+          </p>
+        ) : selectedClientName ? (
+          <p className="shortlist-role-note">
+            Rounds for this role go to {selectedClientName}, who sees them under Hiring requests in
+            their own workspace.
+          </p>
+        ) : null}
+
+        {actionError ? (
+          <p className="auth-error shortlist-role-note" role="alert">
+            {actionError}
+          </p>
+        ) : null}
 
         <section className="table-shell" aria-label="Shortlists">
           <ViewBar
@@ -367,17 +475,25 @@ export const ShortlistsPage = () => {
                   description="Open a client request and publish it to get an apply link first."
                 />
               ) : shortlists.length === 0 ? (
-                <EmptyState
-                  icon={IconUsersGroup}
-                  title="No rounds for this role"
-                  description="Build the first round from the applications received."
-                  action={
-                    <button className="button button-primary" onClick={openBuilder} type="button">
-                      <IconPlus aria-hidden="true" size={theme.icon.size.md} stroke={theme.icon.stroke.md} />
-                      New round
-                    </button>
-                  }
-                />
+                isOwnRole ? (
+                  <EmptyState
+                    icon={IconUsersGroup}
+                    title="No rounds for this role"
+                    description="Rounds are for client roles. This one is for Tethr's own team."
+                  />
+                ) : (
+                  <EmptyState
+                    icon={IconUsersGroup}
+                    title="No rounds for this role"
+                    description="Build the first round from the applications received."
+                    action={
+                      <button className="button button-primary" onClick={openBuilder} type="button">
+                        <IconPlus aria-hidden="true" size={theme.icon.size.md} stroke={theme.icon.stroke.md} />
+                        New round
+                      </button>
+                    }
+                  />
+                )
               ) : (
                 <EmptyState
                   icon={IconFilterOff}
@@ -488,6 +604,7 @@ export const ShortlistsPage = () => {
                 </span>
               ) : null}
             </div>
+            <p className="shortlist-round-note">{roundNote(selectedShortlist)}</p>
             <div className="record-list">
               {selectedShortlist.entries.map((entry) => (
                 <div className="record-item" key={entry.id}>
@@ -496,10 +613,12 @@ export const ShortlistsPage = () => {
                       <span className="employee-primary">
                         {entry.rank}. {entry.candidateName}
                       </span>
-                      <StatusChip
-                        color={decisionColors[entry.clientDecision]}
-                        label={decisionLabels[entry.clientDecision]}
-                      />
+                      {selectedShortlist.status !== 'draft' && !isOwnRole ? (
+                        <StatusChip
+                          color={decisionColors[entry.clientDecision]}
+                          label={decisionLabels[entry.clientDecision]}
+                        />
+                      ) : null}
                       {entry.manualRating !== null ? (
                         <span className="employee-secondary">{entry.manualRating}/5</span>
                       ) : null}
@@ -517,6 +636,29 @@ export const ShortlistsPage = () => {
                 <p className="table-empty">No candidates yet.</p>
               ) : null}
             </div>
+            {selectedShortlist.status === 'draft' && !isOwnRole ? (
+              <div className="record-panel-actions">
+                <button
+                  className="button button-primary"
+                  disabled={presenting}
+                  onClick={() => void onPresent(selectedShortlist)}
+                  type="button"
+                >
+                  {presenting ? 'Sending…' : 'Send to client'}
+                </button>
+              </div>
+            ) : isOpenForAnswers(selectedShortlist) ? (
+              <div className="record-panel-actions">
+                <button
+                  className="button button-secondary"
+                  disabled={closing}
+                  onClick={() => void onClose(selectedShortlist)}
+                  type="button"
+                >
+                  {closing ? 'Closing…' : 'Close round'}
+                </button>
+              </div>
+            ) : null}
           </section>
         ) : null}
       </SidePanel>

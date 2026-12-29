@@ -1422,6 +1422,12 @@ button,
   font-weight: var(--hrms-font-weight-medium);
 }
 
+/* Header buttons keep their label on one line; the title block gives way
+   instead of the button folding into two lines. */
+.page-actions .button {
+  white-space: nowrap;
+}
+
 /* Compact tier: 24px tall, for dense rows and panel footers. */
 .record-inline-actions .button,
 .attendance-row-actions .button {
@@ -6778,6 +6784,28 @@ label.record-field-label {
   background: var(--hrms-color-background-secondary);
   border: 1px solid var(--hrms-color-border-light);
   border-radius: var(--hrms-radius-sm);
+}
+
+.shortlist-role-note {
+  margin-bottom: var(--hrms-space-4);
+  color: var(--hrms-color-text-secondary);
+}
+
+.shortlist-role-note a {
+  color: var(--hrms-color-accent-accent9);
+  text-underline-offset: 2px;
+}
+
+/* With the side panel open the table narrows; the round's status and its
+   action stay on one line rather than folding mid-label. */
+.shortlists-table .chip,
+.shortlists-table .record-inline-actions .button {
+  white-space: nowrap;
+}
+
+.shortlist-round-note {
+  margin: var(--hrms-space-3) 0 0;
+  color: var(--hrms-color-text-secondary);
 }
 
 .request-note p {

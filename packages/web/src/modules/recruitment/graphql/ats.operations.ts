@@ -9,6 +9,7 @@ export const JOB_POSTINGS_QUERY = gql`
       postedAt
       closesOn
       sourceHiringRequestId
+      sourceOrganizationId
     }
   }
 `;
