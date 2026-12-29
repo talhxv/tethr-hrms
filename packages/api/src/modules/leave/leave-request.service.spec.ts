@@ -12,23 +12,38 @@ import type { DomainEventPublisher } from '../../core/events/domain-event-publis
 import type { TenantContextService } from '../../core/tenancy/tenant-context.service';
 import type { TenantScopedRepository } from '../../core/tenancy/tenant-scoped.repository';
 import type { WorkflowService } from '../../core/workflow/workflow.service';
+import type { AssignmentService } from '../assignment/assignment.service';
 import type { EmployeeDirectoryService } from '../employee/employee-directory.service';
 
 import type { LeaveBalance } from './entities/leave-balance.entity';
 import type { LeaveRequest } from './entities/leave-request.entity';
 import type { LeaveType } from './entities/leave-type.entity';
 import type { HolidayService } from './holiday.service';
-import { LeaveRequestService } from './leave-request.service';
+import { LeaveRequestService, type LeaveDecider } from './leave-request.service';
 
 const ORG = toId<OrganizationId>('org-1');
 const EMPLOYEE = toId<EmployeeId>('emp-1');
 const LEAVE_TYPE = toId<LeaveTypeId>('lt-1');
 const APPROVER = toId<UserId>('user-1');
+const MANAGER = toId<EmployeeId>('emp-manager');
+const MANAGER_USER = toId<UserId>('user-manager');
+
+// HR deciding from the Leave page: may step in on any request.
+const HR_DECIDER: LeaveDecider = { userId: APPROVER, employeeId: null, mayOverride: true };
+const MANAGER_DECIDER: LeaveDecider = {
+  userId: MANAGER_USER,
+  employeeId: MANAGER,
+  mayOverride: false,
+};
 
 const balanceKey = (where: Record<string, unknown>): string =>
   `${String(where.employeeId)}:${String(where.leaveTypeId)}:${String(where.periodYear)}`;
 
-const buildService = (options: { leaveType?: Partial<LeaveType>; managerFindOne?: jest.Mock }) => {
+const buildService = (options: {
+  leaveType?: Partial<LeaveType>;
+  managerFindOne?: jest.Mock;
+  reportsTo?: EmployeeId | null;
+}) => {
   const leaveType = {
     id: 'lt-1',
     requiresApproval: false,
@@ -96,6 +111,11 @@ const buildService = (options: { leaveType?: Partial<LeaveType>; managerFindOne?
     exists: jest.fn().mockResolvedValue(true),
   } as unknown as EmployeeDirectoryService;
   const audit = { record: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
+  const assignments = {
+    currentPrimary: jest
+      .fn()
+      .mockResolvedValue(options.reportsTo ? { reportsToEmployeeId: options.reportsTo } : null),
+  } as unknown as AssignmentService;
 
   const service = new LeaveRequestService(
     requests,
@@ -108,8 +128,9 @@ const buildService = (options: { leaveType?: Partial<LeaveType>; managerFindOne?
     entitlementService,
     employeeDirectory,
     audit,
+    assignments,
   );
-  return { service, publisher, manager, workflowService, employeeDirectory, balances };
+  return { service, publisher, manager, workflowService, employeeDirectory, balances, assignments };
 };
 
 describe('LeaveRequestService.submit', () => {
@@ -250,7 +271,7 @@ describe('LeaveRequestService.approve', () => {
       .mockResolvedValueOnce(balance);
 
     const { service, publisher, workflowService } = buildService({ managerFindOne });
-    await service.approve('lr-1', APPROVER, 'enjoy');
+    await service.approve('lr-1', HR_DECIDER, 'enjoy');
 
     expect(balance.pendingDays).toBe('0.00');
     expect(balance.usedDays).toBe('5.00');
@@ -294,7 +315,7 @@ describe('LeaveRequestService.approve', () => {
       .mockResolvedValueOnce(balance);
 
     const { service, workflowService } = buildService({ managerFindOne });
-    await service.reject('lr-2', APPROVER);
+    await service.reject('lr-2', HR_DECIDER);
 
     expect(balance.pendingDays).toBe('0.00');
     expect(balance.usedDays).toBe('0');
@@ -305,5 +326,92 @@ describe('LeaveRequestService.approve', () => {
       undefined,
       expect.anything(),
     );
+  });
+});
+
+describe('LeaveRequestService manager approval', () => {
+  const pendingFor = (approverEmployeeId: EmployeeId | null): LeaveRequest =>
+    ({
+      id: 'lr-9',
+      employeeId: EMPLOYEE,
+      leaveTypeId: LEAVE_TYPE,
+      startDate: '2026-06-15',
+      endDate: '2026-06-16',
+      dayCount: '2.00',
+      yearAllocations: [{ year: 2026, days: 2 }],
+      status: 'pending',
+      approvalRequestId: null,
+      approverEmployeeId,
+      decidedAs: null,
+    }) as unknown as LeaveRequest;
+  const balanceWithTwoPending = (): LeaveBalance =>
+    ({
+      id: 'bal-9',
+      periodYear: 2026,
+      employeeId: EMPLOYEE,
+      leaveTypeId: LEAVE_TYPE,
+      pendingDays: '2.00',
+      usedDays: '0',
+      entitledDays: '20.00',
+    }) as LeaveBalance;
+
+  it("routes a new request to the employee's manager", async () => {
+    const { service } = buildService({ reportsTo: MANAGER });
+    const request = await service.submit({
+      employeeId: EMPLOYEE,
+      leaveTypeId: LEAVE_TYPE,
+      startDate: '2026-06-15',
+      endDate: '2026-06-16',
+    });
+    expect(request.approverEmployeeId).toBe(MANAGER);
+  });
+
+  it('leaves a request with HR when the employee has no manager', async () => {
+    const { service } = buildService({ reportsTo: null });
+    const request = await service.submit({
+      employeeId: EMPLOYEE,
+      leaveTypeId: LEAVE_TYPE,
+      startDate: '2026-06-15',
+      endDate: '2026-06-16',
+    });
+    expect(request.approverEmployeeId).toBeNull();
+  });
+
+  it("records the routed manager's decision as the manager's", async () => {
+    const request = pendingFor(MANAGER);
+    const managerFindOne = jest
+      .fn()
+      .mockResolvedValueOnce(request)
+      .mockResolvedValueOnce(balanceWithTwoPending());
+    const { service } = buildService({ managerFindOne });
+    const decided = await service.approve('lr-9', MANAGER_DECIDER);
+    expect(decided.status).toBe('approved');
+    expect(decided.decidedAs).toBe('manager');
+    expect(decided.decidedByUserId).toBe(MANAGER_USER);
+  });
+
+  it('refuses a decision from someone who is neither the routed manager nor HR', async () => {
+    const request = pendingFor(toId<EmployeeId>('emp-someone-else'));
+    const balance = balanceWithTwoPending();
+    const managerFindOne = jest.fn().mockResolvedValueOnce(request).mockResolvedValueOnce(balance);
+    const { service, publisher } = buildService({ managerFindOne });
+    await expect(service.approve('lr-9', MANAGER_DECIDER)).rejects.toThrow(
+      "Only the employee's manager or HR can decide this request",
+    );
+    expect(balance.pendingDays).toBe('2.00');
+    expect(request.status).toBe('pending');
+    expect(publisher.publishWithin).not.toHaveBeenCalled();
+  });
+
+  it('records HR stepping in on a manager-routed request as HR', async () => {
+    const request = pendingFor(MANAGER);
+    const managerFindOne = jest
+      .fn()
+      .mockResolvedValueOnce(request)
+      .mockResolvedValueOnce(balanceWithTwoPending());
+    const { service } = buildService({ managerFindOne });
+    const decided = await service.reject('lr-9', HR_DECIDER, 'Covering for the manager');
+    expect(decided.status).toBe('rejected');
+    expect(decided.decidedAs).toBe('hr');
   });
 });

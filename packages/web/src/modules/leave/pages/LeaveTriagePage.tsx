@@ -27,8 +27,10 @@ import { ViewBar } from '../../../components/view-bar/ViewBar';
 import { useTheme } from '../../../providers/theme/useTheme';
 import { useAuth } from '../../auth/hooks/useAuth';
 import {
+  APPROVE_REPORT_LEAVE_REQUEST_MUTATION,
   APPROVE_TEAM_LEAVE_REQUEST_MUTATION,
   LEAVE_TRIAGE_QUERY,
+  REJECT_REPORT_LEAVE_REQUEST_MUTATION,
   REJECT_TEAM_LEAVE_REQUEST_MUTATION,
 } from '../graphql/leave.operations';
 
@@ -52,6 +54,12 @@ type LeaveRequestRecord = {
   readonly decidedAt: string | null;
   readonly decidedByUserId: string | null;
   readonly decisionNote: string | null;
+  readonly employeeName: string | null;
+  readonly approverEmployeeId: string | null;
+  readonly approverName: string | null;
+  readonly awaiting: 'manager' | 'hr' | null;
+  readonly decidedAs: 'manager' | 'hr' | null;
+  readonly decidedByName: string | null;
 };
 type LeaveTriageData = {
   readonly employees: readonly EmployeeRecord[];
@@ -76,14 +84,65 @@ const statusColor: Record<ApprovalStatus, MainColorName> = {
 const fullName = (employee: EmployeeRecord | undefined): string =>
   employee ? `${employee.firstName} ${employee.lastName}` : 'Employee';
 
+// A pending request waiting longer than this is flagged for HR to chase.
+const OVERDUE_AFTER_DAYS = 3;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const waitingLabel = (days: number): string =>
+  days === 0 ? 'Sent today' : days === 1 ? 'Waiting 1 day' : `Waiting ${days} days`;
+
+const daysWaiting = (request: LeaveRequestRecord): number =>
+  Math.max(0, Math.floor((Date.now() - Date.parse(request.submittedAt)) / DAY_MS));
+
+const isOverdue = (request: LeaveRequestRecord): boolean =>
+  request.status === 'pending' && daysWaiting(request) > OVERDUE_AFTER_DAYS;
+
+type WithKey = 'you' | 'manager' | 'hr';
+
+// Who has the request, in words, and why HR has it when it does.
+const withLabel = (request: LeaveRequestRecord): { readonly primary: string; readonly secondary: string } => {
+  if (request.status !== 'pending') {
+    if (request.status === 'cancelled') return { primary: 'Cancelled', secondary: 'By the employee' };
+    return {
+      primary: request.decidedByName ?? (request.decidedAs === 'manager' ? 'Manager' : 'HR'),
+      secondary:
+        request.decidedAs === 'hr' && request.approverEmployeeId ? 'HR stepped in' : 'Decided',
+    };
+  }
+  if (request.awaiting === 'manager') {
+    return { primary: request.approverName ?? 'Manager', secondary: 'Manager' };
+  }
+  return {
+    primary: 'HR',
+    secondary: request.approverEmployeeId
+      ? `${request.approverName ?? 'Their manager'} has no login yet`
+      : 'No manager set',
+  };
+};
+
 export const LeaveTriagePage = () => {
   const { theme } = useTheme();
   const confirm = useConfirm();
   const { user } = useAuth();
-  const canDecide = user?.portal === 'tethr';
+  // HR decides anything; anyone else decides only what was routed to them.
+  const isHr = user?.portal === 'tethr';
+  const isRoutedToMe = (request: LeaveRequestRecord): boolean =>
+    request.awaiting === 'manager' &&
+    user?.employeeId != null &&
+    request.approverEmployeeId === user.employeeId;
+  const canDecideRequest = (request: LeaveRequestRecord): boolean =>
+    request.status === 'pending' && (isHr || isRoutedToMe(request));
   const { data, loading, error, refetch } = useQuery<LeaveTriageData>(LEAVE_TRIAGE_QUERY);
-  const [approveRequest, { loading: approving }] = useMutation(APPROVE_TEAM_LEAVE_REQUEST_MUTATION);
-  const [rejectRequest, { loading: rejecting }] = useMutation(REJECT_TEAM_LEAVE_REQUEST_MUTATION);
+  const [approveAsHr, { loading: approvingAsHr }] = useMutation(APPROVE_TEAM_LEAVE_REQUEST_MUTATION);
+  const [rejectAsHr, { loading: rejectingAsHr }] = useMutation(REJECT_TEAM_LEAVE_REQUEST_MUTATION);
+  const [approveAsManager, { loading: approvingAsManager }] = useMutation(
+    APPROVE_REPORT_LEAVE_REQUEST_MUTATION,
+  );
+  const [rejectAsManager, { loading: rejectingAsManager }] = useMutation(
+    REJECT_REPORT_LEAVE_REQUEST_MUTATION,
+  );
+  const approving = approvingAsHr || approvingAsManager;
+  const rejecting = rejectingAsHr || rejectingAsManager;
   const requests = useMemo(() => data?.leaveRequestInbox ?? [], [data]);
   const employees = useMemo(
     () => new Map((data?.employees ?? []).map((employee) => [employee.id, employee])),
@@ -96,29 +155,37 @@ export const LeaveTriagePage = () => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = requests.find((request) => request.id === selectedId) ?? null;
   const view = useListView({ routeKey: '/leave' });
-  const visibleRequests = useMemo(
-    () =>
-      requests.filter((request) => {
-        const statuses = view.filters.status ?? [];
-        const types = view.filters.type ?? [];
-        if (statuses.length > 0 && !statuses.includes(request.status)) return false;
-        if (types.length > 0 && !types.includes(request.leaveTypeId)) return false;
-        return true;
-      }),
-    [requests, view.filters.status, view.filters.type],
-  );
+  const withKey = (request: LeaveRequestRecord): WithKey | null => {
+    if (request.status !== 'pending') return null;
+    if (isRoutedToMe(request)) return 'you';
+    return request.awaiting === 'manager' ? 'manager' : 'hr';
+  };
+  const visibleRequests = requests.filter((request) => {
+    const statuses = view.filters.status ?? [];
+    const types = view.filters.type ?? [];
+    const withFilter = view.filters.with ?? [];
+    if (statuses.length > 0 && !statuses.includes(request.status)) return false;
+    if (types.length > 0 && !types.includes(request.leaveTypeId)) return false;
+    if (withFilter.length > 0) {
+      const key = withKey(request);
+      if (key === null || !withFilter.includes(key)) return false;
+    }
+    return true;
+  });
+  const employeeLabel = (request: LeaveRequestRecord): string =>
+    request.employeeName ?? fullName(employees.get(request.employeeId));
   const columns: readonly ColumnDefinition<LeaveRequestRecord>[] = [
     {
       key: 'employee',
       header: 'Employee',
-      width: '24%',
+      width: '20%',
       hideable: false,
-      sortValue: (request) => fullName(employees.get(request.employeeId)),
+      sortValue: (request) => employeeLabel(request),
       render: (request) => {
         const employee = employees.get(request.employeeId);
         return (
           <>
-            <div className="employee-primary">{fullName(employee)}</div>
+            <div className="employee-primary">{employeeLabel(request)}</div>
             <div className="employee-secondary">
               {employee?.employeeNumber ?? request.employeeId}
             </div>
@@ -129,24 +196,39 @@ export const LeaveTriagePage = () => {
     {
       key: 'type',
       header: 'Type',
-      width: '16%',
+      width: '13%',
       sortValue: (request) => leaveTypes.get(request.leaveTypeId)?.name ?? 'Leave',
       render: (request) => leaveTypes.get(request.leaveTypeId)?.name ?? 'Leave',
     },
     {
       key: 'dates',
       header: 'Dates',
-      width: '30%',
+      width: '21%',
       sortValue: (request) => request.startDate,
       render: (request) => `${formatDate(request.startDate)} - ${formatDate(request.endDate)}`,
     },
     {
       key: 'days',
       header: 'Days',
-      width: '12%',
+      width: '10%',
       align: 'right',
       sortValue: (request) => request.dayCount,
-      render: (request) => request.dayCount.toFixed(1),
+      render: (request) => <span className="tabular-nums">{request.dayCount.toFixed(1)}</span>,
+    },
+    {
+      key: 'with',
+      header: 'With',
+      width: '18%',
+      sortValue: (request) => withLabel(request).primary,
+      render: (request) => {
+        const label = withLabel(request);
+        return (
+          <>
+            <div className="employee-primary">{isRoutedToMe(request) ? 'You' : label.primary}</div>
+            <div className="employee-secondary">{label.secondary}</div>
+          </>
+        );
+      },
     },
     {
       key: 'status',
@@ -155,7 +237,14 @@ export const LeaveTriagePage = () => {
       hideable: false,
       sortValue: (request) => request.status,
       render: (request) => (
-        <StatusChip color={statusColor[request.status]} label={statusLabel[request.status]} />
+        <>
+          <StatusChip color={statusColor[request.status]} label={statusLabel[request.status]} />
+          {isOverdue(request) ? (
+            <div className="employee-secondary leave-overdue tabular-nums">
+              Waiting {daysWaiting(request)} days
+            </div>
+          ) : null}
+        </>
       ),
     },
   ];
@@ -176,47 +265,90 @@ export const LeaveTriagePage = () => {
         label: leaveType.name,
       })),
     },
+    {
+      key: 'with',
+      label: 'Waiting on',
+      options: [
+        ...(user?.employeeId ? [{ value: 'you', label: 'You' }] : []),
+        { value: 'manager', label: 'A manager' },
+        { value: 'hr', label: 'HR' },
+      ],
+    },
   ];
-  const selectedEmployee = selected ? employees.get(selected.employeeId) : undefined;
   const [note, setNote] = useState('');
   const [decisionError, setDecisionError] = useState<string | null>(null);
   const pendingCount = requests.filter((request) => request.status === 'pending').length;
+  const withHrCount = requests.filter((request) => withKey(request) === 'hr').length;
+  const overdueCount = requests.filter(isOverdue).length;
+  const routeStep = (request: LeaveRequestRecord): { readonly title: string; readonly body: string } => {
+    const managerName = request.approverName ?? 'their manager';
+    if (!request.approverEmployeeId) {
+      return { title: 'Sent to HR', body: 'No manager is set for them, so HR decides.' };
+    }
+    if (request.status === 'pending' && request.awaiting === 'hr') {
+      return {
+        title: 'Sent to HR for now',
+        body: `${managerName} has no login yet, so HR decides until they can sign in.`,
+      };
+    }
+    return {
+      title: `Sent to ${managerName}`,
+      body:
+        request.status === 'pending'
+          ? `${managerName} decides. HR can step in if they are away.`
+          : 'Their manager at the time.',
+    };
+  };
+  const decisionBody = (request: LeaveRequestRecord): string => {
+    if (request.status === 'pending') return 'No decision yet.';
+    if (request.status === 'cancelled') return 'The employee cancelled the request.';
+    const by = request.decidedByName ? ` by ${request.decidedByName}` : '';
+    const override = request.decidedAs === 'hr' && request.approverEmployeeId ? ' (HR stepped in)' : '';
+    const note = request.decisionNote ? ` Note: ${request.decisionNote}` : '';
+    return `${statusLabel[request.status]}${by}${override}.${note}`;
+  };
   const selectedTrail = selected
     ? [
         {
           key: 'employee',
           icon: IconPlaneDeparture,
-          title: 'Employee submitted',
+          title: 'Employee applied',
           meta: formatDateTime(selected.submittedAt),
-          body: selected.reason ?? 'No reason provided.',
+          body: selected.reason ?? 'No reason given.',
         },
         {
-          key: 'client',
+          key: 'route',
           icon: IconClock,
-          title: user?.portal === 'client' ? 'Client review' : 'Client visibility',
-          meta: selected.status === 'pending' ? 'Monitoring pending request' : 'Request visible',
-          body:
-            user?.portal === 'client'
-              ? 'Shared request state for client-side planning.'
-              : 'Client can monitor request status without resolving it.',
+          title: routeStep(selected).title,
+          meta: selected.status === 'pending' ? waitingLabel(daysWaiting(selected)) : 'Routed',
+          body: routeStep(selected).body,
         },
         {
-          key: 'tethr',
+          key: 'decision',
           icon: IconUserCheck,
-          title: 'Tethr resolution',
-          meta: selected.decidedAt ? formatDateTime(selected.decidedAt) : 'Awaiting decision',
-          body:
-            selected.decisionNote ??
-            (selected.status === 'pending' ? 'No decision recorded yet.' : 'No decision note.'),
+          title: 'Decision',
+          meta: selected.decidedAt ? formatDateTime(selected.decidedAt) : 'Waiting',
+          body: decisionBody(selected),
         },
       ]
     : [];
+  // HR deciding something a manager can still decide is an override: say so
+  // first, so it is never done by accident.
+  const needsOverride = (request: LeaveRequestRecord): boolean =>
+    isHr && request.awaiting === 'manager' && !isRoutedToMe(request);
 
   const decide = async (action: 'approve' | 'reject'): Promise<void> => {
     if (!selected) return;
     setDecisionError(null);
     try {
-      const mutation = action === 'approve' ? approveRequest : rejectRequest;
+      const asManager = isRoutedToMe(selected);
+      const mutation = asManager
+        ? action === 'approve'
+          ? approveAsManager
+          : rejectAsManager
+        : action === 'approve'
+          ? approveAsHr
+          : rejectAsHr;
       await mutation({
         variables: { input: { leaveRequestId: selected.id, note: note || null } },
       });
@@ -227,19 +359,35 @@ export const LeaveTriagePage = () => {
     }
   };
 
+  const confirmOverride = (request: LeaveRequestRecord, action: 'approve' | 'reject'): Promise<boolean> =>
+    confirm({
+      title: `${action === 'approve' ? 'Approve' : 'Reject'} instead of ${request.approverName ?? 'their manager'}?`,
+      body: `This request is waiting on ${request.approverName ?? 'their manager'}. Your decision is recorded as HR stepping in.`,
+      confirmLabel: action === 'approve' ? 'Approve as HR' : 'Reject as HR',
+      tone: action === 'reject' ? 'danger' : 'default',
+    });
+
   const onApprove = (event: FormEvent): void => {
     event.preventDefault();
-    void decide('approve');
+    if (!selected) return;
+    const request = selected;
+    void (async () => {
+      if (needsOverride(request) && !(await confirmOverride(request, 'approve'))) return;
+      await decide('approve');
+    })();
   };
 
   const onReject = async (event: MouseEvent<HTMLButtonElement>): Promise<void> => {
     event.preventDefault();
-    const confirmed = await confirm({
-      title: 'Reject this leave request?',
-      body: 'The employee will see the request as rejected.',
-      confirmLabel: 'Reject',
-      tone: 'danger',
-    });
+    if (!selected) return;
+    const confirmed = needsOverride(selected)
+      ? await confirmOverride(selected, 'reject')
+      : await confirm({
+          title: 'Reject this leave request?',
+          body: 'The employee will see the request as rejected.',
+          confirmLabel: 'Reject',
+          tone: 'danger',
+        });
     if (!confirmed) return;
     await decide('reject');
   };
@@ -250,9 +398,13 @@ export const LeaveTriagePage = () => {
         <header className="page-header">
           <div>
             <h1 className="page-title" id="leave-title">
-              Leave triage
+              {isHr ? 'Leave triage' : 'Leave requests'}
             </h1>
-            <p className="page-subtitle">Review and decide on time-off requests.</p>
+            <p className="page-subtitle">
+              {isHr
+                ? 'Managers decide their own team’s leave. Requests with no manager, or whose manager cannot sign in yet, come to HR.'
+                : 'Leave requests from your team. Requests sent to you can be approved here.'}
+            </p>
           </div>
         </header>
 
@@ -262,14 +414,12 @@ export const LeaveTriagePage = () => {
             <div className="metric-value">{loading ? '…' : pendingCount}</div>
           </div>
           <div className="metric-card">
-            <div className="metric-label">Approved</div>
-            <div className="metric-value">
-              {loading ? '…' : requests.filter((request) => request.status === 'approved').length}
-            </div>
+            <div className="metric-label">With HR</div>
+            <div className="metric-value">{loading ? '…' : withHrCount}</div>
           </div>
           <div className="metric-card">
-            <div className="metric-label">Total</div>
-            <div className="metric-value">{loading ? '…' : requests.length}</div>
+            <div className="metric-label">Waiting over {OVERDUE_AFTER_DAYS} days</div>
+            <div className="metric-value">{loading ? '…' : overdueCount}</div>
           </div>
         </div>
 
@@ -335,7 +485,7 @@ export const LeaveTriagePage = () => {
                 <div className="panel-kicker">
                   {leaveTypes.get(selected.leaveTypeId)?.name ?? 'Leave'}
                 </div>
-                <h2 className="panel-title">{fullName(selectedEmployee)}</h2>
+                <h2 className="panel-title">{employeeLabel(selected)}</h2>
               </div>
               <IconPlaneDeparture aria-hidden="true" size={theme.icon.size.lg} stroke={theme.icon.stroke.lg} />
             </div>
@@ -378,11 +528,17 @@ export const LeaveTriagePage = () => {
               })}
             </div>
 
-            {canDecide && selected.status === 'pending' ? (
+            {canDecideRequest(selected) ? (
               <form className="config-form" onSubmit={onApprove}>
                 {decisionError ? (
                   <p className="auth-error" role="alert">
                     {decisionError}
+                  </p>
+                ) : null}
+                {needsOverride(selected) ? (
+                  <p className="field-hint">
+                    This is waiting on {selected.approverName ?? 'their manager'}. Deciding it here
+                    records HR stepping in.
                   </p>
                 ) : null}
                 <div className="field">

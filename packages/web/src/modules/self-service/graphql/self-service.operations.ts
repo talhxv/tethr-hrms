@@ -122,6 +122,9 @@ export const MY_WORKSPACE_QUERY = gql`
       submittedAt
       decidedAt
       decisionNote
+      approverName
+      awaiting
+      decidedByName
     }
     upcomingHolidays(from: $from, to: $to) {
       id

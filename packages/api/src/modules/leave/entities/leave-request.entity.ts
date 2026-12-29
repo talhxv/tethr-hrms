@@ -3,6 +3,9 @@ import { Column, Entity, Index } from 'typeorm';
 
 import { TenantScopedEntity } from '../../../core/database/entities/tenant-scoped.entity';
 
+// Who decided a request: the manager it was routed to, or HR stepping in.
+export type LeaveDecidedAs = 'manager' | 'hr';
+
 // A request for time off. Routes through the shared workflow engine for approval
 // (`approvalRequestId` references the ApprovalRequest by ID — no cross-module FK).
 @Entity('leave_requests')
@@ -39,6 +42,15 @@ export class LeaveRequest extends TenantScopedEntity {
 
   @Column({ type: 'uuid', nullable: true })
   approvalRequestId!: string | null;
+
+  // The manager the request went to, as the reporting line stood when it was
+  // made (a snapshot: a later reorganisation does not move it). Null when the
+  // employee had no manager, so it is HR's to decide.
+  @Column({ type: 'uuid', nullable: true })
+  approverEmployeeId!: EmployeeId | null;
+
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  decidedAs!: LeaveDecidedAs | null;
 
   @Column({ type: 'uuid', nullable: true })
   decidedByUserId!: UserId | null;

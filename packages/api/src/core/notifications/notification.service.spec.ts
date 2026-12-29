@@ -109,4 +109,35 @@ describe('NotificationService', () => {
       service.send({ channel: 'email', to: 'a@b.test', templateKey: 'hiringRequestSubmitted' }),
     ).rejects.toThrow('Email delivery failed');
   });
+
+  it('posts leave to the leave webhook only, never the shared alerts one', async () => {
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => 'ok',
+    } as Response);
+    const withoutLeaveHook = new NotificationService(
+      buildConfig({ SLACK_WEBHOOK_URL: 'https://hooks.slack.test/alerts' }),
+    );
+    await withoutLeaveHook.sendSlack({
+      channel: 'leave',
+      templateKey: 'leaveCancelled',
+      data: { employeeName: 'Alex Morgan' },
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const withLeaveHook = new NotificationService(
+      buildConfig({
+        SLACK_WEBHOOK_URL: 'https://hooks.slack.test/alerts',
+        SLACK_LEAVE_WEBHOOK_URL: 'https://hooks.slack.test/leave',
+      }),
+    );
+    await withLeaveHook.sendSlack({
+      channel: 'leave',
+      templateKey: 'leaveCancelled',
+      data: { employeeName: 'Alex Morgan' },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe('https://hooks.slack.test/leave');
+  });
 });

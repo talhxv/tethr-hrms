@@ -3805,6 +3805,77 @@ button,
   min-width: 0;
 }
 
+/* A manager's waiting request: the details, then the note and the decision. */
+.stack-row.team-leave-request {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.team-leave-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hrms-space-2);
+}
+
+.team-leave-actions .record-field-control {
+  min-width: 12rem;
+}
+
+/* The team leave sections use real headings; keep them the size of the
+   other table titles on the page. */
+h2.table-title {
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.team-leave-table th:nth-child(1) {
+  width: 24%;
+}
+
+.team-leave-table th:nth-child(2) {
+  width: 20%;
+}
+
+.team-leave-table td.tabular-nums {
+  white-space: nowrap;
+}
+
+/* Who a request is waiting on, or who decided it, is the point of the cell:
+   let it wrap rather than cut the name off. */
+.leave-request-table th:nth-child(1) {
+  width: 12%;
+}
+
+.leave-request-table th:nth-child(2) {
+  width: 18%;
+}
+
+.leave-request-table th:nth-child(3) {
+  width: 8%;
+}
+
+.leave-request-table th:nth-child(4) {
+  width: 19%;
+}
+
+.leave-request-table th:nth-child(5) {
+  width: 25%;
+}
+
+.leave-request-table .leave-progress {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* A pending request older than three days, flagged for HR to chase. */
+.leave-overdue {
+  margin-top: var(--hrms-space-1);
+  color: var(--hrms-color-text-danger);
+  font-weight: var(--hrms-font-weight-medium);
+}
+
 .stack-row-figure {
   flex-shrink: 0;
   color: var(--hrms-color-text-primary);

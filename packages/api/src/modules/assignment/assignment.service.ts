@@ -10,7 +10,7 @@ import {
 } from '@hrms/shared';
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource } from 'typeorm';
+import { DataSource, In } from 'typeorm';
 import type { EntityManager } from 'typeorm';
 import type { FindOptionsWhere } from 'typeorm';
 
@@ -165,6 +165,45 @@ export class AssignmentService {
 
   listForEmployee(employeeId: EmployeeId): Promise<Assignment[]> {
     return this.assignments.find({ where: { employeeId } as FindOptionsWhere<Assignment> });
+  }
+
+  /**
+   * Who reports to this person on a date: the employees whose primary
+   * assignment in force names them as manager. Leave routes approvals with it.
+   */
+  async directReportIds(managerEmployeeId: EmployeeId, asOf: IsoDate): Promise<EmployeeId[]> {
+    const rows = await this.assignments.find({
+      where: { reportsToEmployeeId: managerEmployeeId, isPrimary: true } as FindOptionsWhere<Assignment>,
+      select: { id: true, employeeId: true, validFrom: true, validTo: true },
+    });
+    const inForce = rows.filter(
+      (assignment) =>
+        assignment.validFrom <= asOf && (assignment.validTo === null || assignment.validTo > asOf),
+    );
+    return [...new Set(inForce.map((assignment) => toId<EmployeeId>(assignment.employeeId)))];
+  }
+
+  /** Each employee's manager on a date, for the ones that have one. */
+  async managersOf(
+    employeeIds: readonly EmployeeId[],
+    asOf: IsoDate,
+  ): Promise<ReadonlyMap<EmployeeId, EmployeeId>> {
+    const managers = new Map<EmployeeId, EmployeeId>();
+    if (employeeIds.length === 0) return managers;
+    const rows = await this.assignments.find({
+      where: { employeeId: In([...employeeIds]), isPrimary: true } as FindOptionsWhere<Assignment>,
+    });
+    for (const assignment of rows) {
+      const inForce =
+        assignment.validFrom <= asOf && (assignment.validTo === null || assignment.validTo > asOf);
+      if (inForce && assignment.reportsToEmployeeId) {
+        managers.set(
+          toId<EmployeeId>(assignment.employeeId),
+          toId<EmployeeId>(assignment.reportsToEmployeeId),
+        );
+      }
+    }
+    return managers;
   }
 
   /** The primary assignment in force on a date, if any. */

@@ -10,7 +10,10 @@ export type NotificationTemplateKey =
   | 'preHireInvite'
   | 'onboardingDocumentsReady'
   | 'leadCaptured'
-  | 'leadBooked';
+  | 'leadBooked'
+  | 'leaveRequested'
+  | 'leaveDecided'
+  | 'leaveCancelled';
 
 export type EmailTemplate = {
   readonly subject: string;
@@ -109,6 +112,38 @@ export const renderEmail = (
         subject: `Call booked: ${text(data, 'company', 'a company')}`,
         text: `${text(data, 'name', 'Someone')} from ${text(data, 'company', 'a company')} booked a call.`,
       };
+    case 'leaveRequested':
+      return {
+        subject: `Leave request from ${text(data, 'employeeName', 'your team')}`,
+        text: [
+          `Hi ${text(data, 'recipientName', 'there')},`,
+          '',
+          `${text(data, 'employeeName', 'Someone on your team')} applied for ${text(data, 'leaveTypeName', 'leave')} from ${text(data, 'startDate', '')} to ${text(data, 'endDate', '')} (${text(data, 'dayCount', '')} days).`,
+          '',
+          `Approve or reject it in the HRMS: ${text(data, 'actionUrl', '')}`,
+        ].join('\n'),
+      };
+    case 'leaveDecided':
+      return {
+        subject: `Your leave request was ${text(data, 'decision', 'decided')}`,
+        text: [
+          `Hi ${text(data, 'recipientName', 'there')},`,
+          '',
+          `Your ${text(data, 'leaveTypeName', 'leave')} from ${text(data, 'startDate', '')} to ${text(data, 'endDate', '')} was ${text(data, 'decision', 'decided')} by ${text(data, 'deciderName', 'your manager')}.`,
+          ...(text(data, 'note', '') === '' ? [] : ['', `Note: ${text(data, 'note', '')}`]),
+          '',
+          `See your requests: ${text(data, 'actionUrl', '')}`,
+        ].join('\n'),
+      };
+    case 'leaveCancelled':
+      return {
+        subject: `Leave request cancelled: ${text(data, 'employeeName', 'your team')}`,
+        text: [
+          `Hi ${text(data, 'recipientName', 'there')},`,
+          '',
+          `${text(data, 'employeeName', 'Someone on your team')} cancelled their ${text(data, 'leaveTypeName', 'leave')} request for ${text(data, 'startDate', '')} to ${text(data, 'endDate', '')}. There is nothing for you to do.`,
+        ].join('\n'),
+      };
     case 'hiringRequestUpdated':
       return {
         subject: `Hiring request is now ${text(data, 'status', 'updated')}: ${text(data, 'positionTitle', 'an untitled role')}`,
@@ -161,6 +196,19 @@ export const renderSlack = (
     case 'preHireInvite':
       // Never post the link itself: it is a credential.
       return `:envelope: Onboarding portal invite emailed to *${text(data, 'candidateName', 'a candidate')}*`;
+    case 'leaveRequested':
+      return [
+        `:palm_tree: *${slackText(data, 'employeeName', 'Someone')}* applied for ${slackText(data, 'leaveTypeName', 'leave')}: ${slackText(data, 'startDate', '')} to ${slackText(data, 'endDate', '')} (${slackText(data, 'dayCount', '')} days)${text(data, 'workspaceName', '') === '' ? '' : ` · ${slackText(data, 'workspaceName', '')}`}`,
+        slackText(data, 'waitingOn', 'Waiting on HR'),
+        `<${text(data, 'leaveUrl', '')}|Open in the HRMS>`,
+      ].join('\n');
+    case 'leaveDecided':
+      return [
+        `${text(data, 'decision', '') === 'approved' ? ':white_check_mark:' : ':x:'} *${slackText(data, 'deciderName', 'Someone')}* ${slackText(data, 'decision', 'decided')} *${slackText(data, 'employeeName', 'someone')}*'s ${slackText(data, 'leaveTypeName', 'leave')}: ${slackText(data, 'startDate', '')} to ${slackText(data, 'endDate', '')} (${slackText(data, 'dayCount', '')} days)${data.override === true ? ' · HR stepped in' : ''}`,
+        `<${text(data, 'leaveUrl', '')}|Open in the HRMS>`,
+      ].join('\n');
+    case 'leaveCancelled':
+      return `:leftwards_arrow_with_hook: *${slackText(data, 'employeeName', 'Someone')}* cancelled their ${slackText(data, 'leaveTypeName', 'leave')} request: ${slackText(data, 'startDate', '')} to ${slackText(data, 'endDate', '')}`;
     case 'hiringRequestUpdated':
       return `:arrows_counterclockwise: Hiring request *${text(data, 'positionTitle', 'untitled role')}* is now *${text(data, 'status', 'updated')}* (${text(data, 'hiringRequestId', 'unknown')})`;
   }

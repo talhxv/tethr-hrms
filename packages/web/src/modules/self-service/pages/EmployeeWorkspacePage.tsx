@@ -29,6 +29,7 @@ import {
   MY_PAYSLIP_QUERY,
   MY_PAYSLIPS_QUERY,
 } from '../../finance/payroll/graphql/payroll.operations';
+import { TeamLeaveAlert, TeamLeaveSection } from '../../leave/components/TeamLeaveSection';
 import {
   MY_WORKSPACE_QUERY,
   SUBMIT_MY_LEAVE_REQUEST_MUTATION,
@@ -106,6 +107,21 @@ type LeaveRequestRecord = {
   readonly submittedAt: string;
   readonly decidedAt: string | null;
   readonly decisionNote: string | null;
+  readonly approverName: string | null;
+  readonly awaiting: 'manager' | 'hr' | null;
+  readonly decidedByName: string | null;
+};
+
+// Where a request stands, in words: who it is waiting on, or who decided it.
+const requestProgress = (request: LeaveRequestRecord): string => {
+  if (request.status === 'pending') {
+    return request.awaiting === 'manager' && request.approverName
+      ? `Waiting on ${request.approverName}`
+      : 'Waiting on HR';
+  }
+  if (request.status === 'cancelled') return 'Cancelled';
+  const verb = request.status === 'approved' ? 'Approved' : 'Rejected';
+  return request.decidedByName ? `${verb} by ${request.decidedByName}` : verb;
 };
 
 type HolidayRecord = { readonly id: string; readonly date: string; readonly name: string };
@@ -279,6 +295,12 @@ export const EmployeeWorkspacePage = () => {
     () => new Map(data?.leaveTypes.map((type) => [type.id, type]) ?? []),
     [data?.leaveTypes],
   );
+  // Balances come back for every year with a booking (January leave booked in
+  // December lands in next year), so the years are named rather than assumed.
+  const balanceYears = useMemo(
+    () => [...new Set((data?.myLeaveBalances ?? []).map((balance) => balance.periodYear))].sort((left, right) => left - right),
+    [data?.myLeaveBalances],
+  );
   const totalLeave = useMemo(
     () => (data?.myLeaveBalances ?? []).reduce((sum, balance) => sum + balance.availableDays, 0),
     [data?.myLeaveBalances],
@@ -379,6 +401,8 @@ export const EmployeeWorkspacePage = () => {
         <>
           <EmployeeHomeHero firstName={employee.firstName} />
 
+          <TeamLeaveAlert />
+
           <section className="me-section">
             <h2 className="me-section-title">Quick links</h2>
             <nav className="app-tiles" aria-label="Quick links">
@@ -453,6 +477,7 @@ export const EmployeeWorkspacePage = () => {
 
           {view === 'leave' ? (
             <div className="me-leave-stack">
+          <TeamLeaveSection />
           <section className="table-shell employee-form-card">
             <div className="panel-title-row">
               <div>
@@ -535,7 +560,9 @@ export const EmployeeWorkspacePage = () => {
                 <div className="table-title">
                   <IconPlaneDeparture aria-hidden="true" size={theme.icon.size.md} /> Leave balance
                 </div>
-                <div className="table-density">{new Date().getFullYear()}</div>
+                <div className="table-density tabular-nums">
+                  {balanceYears.length > 0 ? balanceYears.join(' and ') : new Date().getFullYear()}
+                </div>
               </div>
               <div className="data-table-wrap">
                 <table className="data-table">
@@ -550,7 +577,12 @@ export const EmployeeWorkspacePage = () => {
                   <tbody>
                     {data.myLeaveBalances.map((balance) => (
                       <tr key={balance.id}>
-                        <td>{leaveTypesById.get(balance.leaveTypeId)?.name ?? 'Leave'}</td>
+                        <td>
+                          {leaveTypesById.get(balance.leaveTypeId)?.name ?? 'Leave'}
+                          {balanceYears.length > 1 ? (
+                            <div className="employee-secondary tabular-nums">{balance.periodYear}</div>
+                          ) : null}
+                        </td>
                         <td className="tabular-nums" data-label="Available">{balance.availableDays.toFixed(1)} days</td>
                         <td className="tabular-nums" data-label="Used">{balance.usedDays.toFixed(1)} days</td>
                         <td className="tabular-nums" data-label="Pending">{balance.pendingDays.toFixed(1)} days</td>
@@ -587,7 +619,7 @@ export const EmployeeWorkspacePage = () => {
                     <th>Days</th>
                     <th>Status</th>
                     <th>Latest update</th>
-                    <th>Tethr note</th>
+                    <th>Note</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -602,10 +634,8 @@ export const EmployeeWorkspacePage = () => {
                         <StatusChip color={requestColor[request.status]} label={requestLabel[request.status]} />
                       </td>
                       <td data-label="Latest update">
-                        <div className="employee-primary">
-                          {request.decidedAt ? 'Decision recorded' : 'Submitted'}
-                        </div>
-                        <div className="employee-secondary">
+                        <div className="employee-primary leave-progress">{requestProgress(request)}</div>
+                        <div className="employee-secondary leave-progress">
                           {formatDateTime(request.decidedAt ?? request.submittedAt)}
                         </div>
                       </td>

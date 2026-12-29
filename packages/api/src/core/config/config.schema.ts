@@ -46,6 +46,9 @@ const configObjectSchema = z.object({
   RESEND_API_KEY: z.string().min(1).optional(),
   EMAIL_FROM: z.string().email().optional(),
   SLACK_WEBHOOK_URL: z.string().url().optional(),
+  // Leave requests and decisions post to their own channel (#hrms-leaves-triage),
+  // so they never land in the channel the other alerts use.
+  SLACK_LEAVE_WEBHOOK_URL: z.string().url().optional(),
 
   // Onboarding automation (n8n). The shared secret signs every webhook the HRMS
   // sends and authenticates the workflow's callback; without it "Run automation"

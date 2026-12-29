@@ -48,6 +48,9 @@ export const PERMISSIONS = {
   leaveTeamRead: 'leave:team:read',
   leaveOwnWrite: 'leave:own:write',
   leaveApprove: 'leave:approve',
+  // Decide and see leave for the people who report to you. Held by every role
+  // a manager can sign in with; the data check keeps it to direct reports.
+  leaveReportsManage: 'leave:reports:manage',
   attendanceOwnRead: 'attendance:own:read',
   attendanceOwnWrite: 'attendance:own:write',
   attendanceTeamRead: 'attendance:team:read',

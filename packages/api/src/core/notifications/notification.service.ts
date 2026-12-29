@@ -23,9 +23,15 @@ export type SendNotificationInput =
       readonly data?: Record<string, unknown>;
     };
 
+// Which Slack channel a post goes to: the shared alerts channel, or the leave
+// channel. A channel without its own webhook is logged only, never sent to the
+// other channel.
+export type SlackChannel = 'alerts' | 'leave';
+
 export type SendSlackInput = {
   readonly templateKey: NotificationTemplateKey;
   readonly data?: Record<string, unknown>;
+  readonly channel?: SlackChannel;
 };
 
 // Published interface for sending notifications: pick the transport from config
@@ -40,6 +46,7 @@ export class NotificationService {
   // the logger transport only records the intent.
   readonly emailDelivers: boolean;
   private readonly slackTransport: SlackTransport;
+  private readonly leaveSlackTransport: SlackTransport;
 
   constructor(config: ConfigService) {
     const apiKey = config.get('RESEND_API_KEY');
@@ -51,6 +58,11 @@ export class NotificationService {
     const webhookUrl = config.get('SLACK_WEBHOOK_URL');
     this.slackTransport = webhookUrl
       ? new WebhookSlackTransport(webhookUrl)
+      : new LoggerSlackTransport();
+
+    const leaveWebhookUrl = config.get('SLACK_LEAVE_WEBHOOK_URL');
+    this.leaveSlackTransport = leaveWebhookUrl
+      ? new WebhookSlackTransport(leaveWebhookUrl)
       : new LoggerSlackTransport();
   }
 
@@ -66,6 +78,7 @@ export class NotificationService {
   }
 
   async sendSlack(input: SendSlackInput): Promise<void> {
-    await this.slackTransport.post(renderSlack(input.templateKey, input.data ?? {}));
+    const transport = input.channel === 'leave' ? this.leaveSlackTransport : this.slackTransport;
+    await transport.post(renderSlack(input.templateKey, input.data ?? {}));
   }
 }

@@ -1,6 +1,6 @@
 import type { EmployeeId, LeaveTypeId } from '@hrms/shared';
 import { Inject, Injectable } from '@nestjs/common';
-import type { FindOptionsWhere } from 'typeorm';
+import { In, MoreThan, type FindOptionsWhere } from 'typeorm';
 
 import { TenantScopedRepository } from '../../core/tenancy/tenant-scoped.repository';
 
@@ -18,6 +18,26 @@ export class LeaveBalanceService {
 
   listForEmployee(employeeId: EmployeeId): Promise<LeaveBalance[]> {
     return this.balances.find({ where: { employeeId } as FindOptionsWhere<LeaveBalance> });
+  }
+
+  listForEmployees(employeeIds: readonly EmployeeId[], periodYear: number): Promise<LeaveBalance[]> {
+    if (employeeIds.length === 0) return Promise.resolve([]);
+    return this.balances.find({
+      where: { employeeId: In([...employeeIds]), periodYear } as FindOptionsWhere<LeaveBalance>,
+    });
+  }
+
+  listForEmployeesAfterYear(
+    employeeIds: readonly EmployeeId[],
+    periodYear: number,
+  ): Promise<LeaveBalance[]> {
+    if (employeeIds.length === 0) return Promise.resolve([]);
+    return this.balances.find({
+      where: {
+        employeeId: In([...employeeIds]),
+        periodYear: MoreThan(periodYear),
+      } as FindOptionsWhere<LeaveBalance>,
+    });
   }
 
   getBalance(

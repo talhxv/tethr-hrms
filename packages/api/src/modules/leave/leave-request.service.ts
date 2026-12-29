@@ -14,17 +14,18 @@ import { Inject, Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, type EntityManager, type FindOptionsWhere } from 'typeorm';
 
-import { ConflictError, NotFoundError, ValidationFailedError } from '../../common/errors';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationFailedError } from '../../common/errors';
 import { AuditService } from '../../core/audit/audit.service';
 import { DomainEventPublisher } from '../../core/events/domain-event-publisher.service';
 import { TenantContextService } from '../../core/tenancy/tenant-context.service';
 import { TenantScopedRepository } from '../../core/tenancy/tenant-scoped.repository';
 import { WorkflowService } from '../../core/workflow/workflow.service';
+import { AssignmentService } from '../assignment/assignment.service';
 import { EmployeeDirectoryService } from '../employee/employee-directory.service';
 
 import { EmployeeLeaveEntitlementService } from './employee-leave-entitlement.service';
 import { LeaveBalance } from './entities/leave-balance.entity';
-import { LeaveRequest } from './entities/leave-request.entity';
+import { LeaveRequest, type LeaveDecidedAs } from './entities/leave-request.entity';
 import { LeaveType } from './entities/leave-type.entity';
 import { HolidayService } from './holiday.service';
 import { LEAVE_REQUEST_REPOSITORY, LEAVE_TYPE_REPOSITORY } from './leave.tokens';
@@ -38,6 +39,16 @@ type SubmitLeaveRequestData = {
   readonly holidayCalendarId?: HolidayCalendarId | null;
   readonly requestedByUserId?: UserId | null;
 };
+
+// Who is deciding a request. The manager it was routed to decides as the
+// manager; anyone else needs HR's override right, and is recorded as HR.
+export type LeaveDecider = {
+  readonly userId: UserId;
+  readonly employeeId: EmployeeId | null;
+  readonly mayOverride: boolean;
+};
+
+const todayIsoDate = (): IsoDate => new Date().toISOString().slice(0, 10) as IsoDate;
 
 // Day amounts: parse the numeric-as-string column and round to 2 dp so repeated
 // add/subtract can't accumulate float error.
@@ -92,6 +103,7 @@ export class LeaveRequestService {
     private readonly entitlementService: EmployeeLeaveEntitlementService,
     private readonly employeeDirectory: EmployeeDirectoryService,
     private readonly audit: AuditService,
+    private readonly assignments: AssignmentService,
   ) {}
 
   async submit(input: SubmitLeaveRequestData): Promise<LeaveRequest> {
@@ -121,6 +133,10 @@ export class LeaveRequestService {
 
     const organizationId = this.tenantContext.getOrganizationId();
     const fallbackEntitlement = Number(leaveType.defaultAnnualEntitlement);
+    // The request goes to whoever the employee reports to today. No manager
+    // means HR decides it.
+    const currentAssignment = await this.assignments.currentPrimary(input.employeeId, todayIsoDate());
+    const approverEmployeeId = currentAssignment?.reportsToEmployeeId ?? null;
 
     const saved = await this.dataSource.transaction(async (manager) => {
       // Per D2, reserve each calendar year's balance for its own slice. The
@@ -168,6 +184,8 @@ export class LeaveRequestService {
         reason: input.reason ?? null,
         status: 'pending',
         approvalRequestId: null,
+        approverEmployeeId,
+        decidedAs: null,
         decidedByUserId: null,
         decisionNote: null,
       });
@@ -212,12 +230,12 @@ export class LeaveRequestService {
     return saved;
   }
 
-  approve(id: string, decidedByUserId: UserId, note?: string): Promise<LeaveRequest> {
-    return this.decide(id, 'approved', decidedByUserId, note);
+  approve(id: string, decider: LeaveDecider, note?: string): Promise<LeaveRequest> {
+    return this.decide(id, 'approved', decider, note);
   }
 
-  reject(id: string, decidedByUserId: UserId, note?: string): Promise<LeaveRequest> {
-    return this.decide(id, 'rejected', decidedByUserId, note);
+  reject(id: string, decider: LeaveDecider, note?: string): Promise<LeaveRequest> {
+    return this.decide(id, 'rejected', decider, note);
   }
 
   // Cancellation by the requester — no decider, releases the reservation.
@@ -231,6 +249,18 @@ export class LeaveRequestService {
 
   listAll(): Promise<LeaveRequest[]> {
     return this.requests.find({ order: { startDate: 'DESC', createdAt: 'DESC' } });
+  }
+
+  // What a manager has to decide: pending requests routed to them.
+  listPendingForApprover(approverEmployeeId: EmployeeId): Promise<LeaveRequest[]> {
+    return this.requests.find({
+      where: { approverEmployeeId, status: 'pending' } as FindOptionsWhere<LeaveRequest>,
+      order: { startDate: 'ASC', createdAt: 'ASC' },
+    });
+  }
+
+  getById(id: string): Promise<LeaveRequest | null> {
+    return this.requests.findById(id);
   }
 
   // Published read for Payroll: approved UNPAID leave touching [from, to], counted
@@ -270,9 +300,10 @@ export class LeaveRequestService {
   private async decide(
     id: string,
     status: 'approved' | 'rejected' | 'cancelled',
-    decidedByUserId: UserId | null,
+    decider: LeaveDecider | null,
     note?: string,
   ): Promise<LeaveRequest> {
+    const decidedByUserId = decider?.userId ?? null;
     const organizationId = this.tenantContext.getOrganizationId();
     const updated = await this.dataSource.transaction(async (manager) => {
       // Lock the request: two concurrent decisions must not both release the
@@ -286,6 +317,17 @@ export class LeaveRequestService {
       }
       if (request.status !== 'pending') {
         throw new ConflictError('Leave request is not pending', { status: request.status });
+      }
+      // A cancellation (no decider) is the employee's own. A decision is the
+      // routed manager's, or HR's when they step in.
+      let decidedAs: LeaveDecidedAs | null = null;
+      if (decider) {
+        const isRoutedManager =
+          decider.employeeId !== null && request.approverEmployeeId === decider.employeeId;
+        if (!isRoutedManager && !decider.mayOverride) {
+          throw new ForbiddenError("Only the employee's manager or HR can decide this request");
+        }
+        decidedAs = isRoutedManager ? 'manager' : 'hr';
       }
 
       const days = toNumber(request.dayCount);
@@ -332,6 +374,7 @@ export class LeaveRequestService {
 
       request.status = status;
       request.decidedByUserId = decidedByUserId;
+      request.decidedAs = decidedAs;
       request.decisionNote = note ?? null;
       const persisted = await manager.save(request);
 
@@ -371,7 +414,7 @@ export class LeaveRequestService {
       action: status,
       resourceType: 'leave_request',
       resourceId: updated.id,
-      after: { status },
+      after: { status, decidedAs: updated.decidedAs },
     });
     return updated;
   }

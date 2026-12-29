@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, type EntityManager, type FindOptionsWhere } from 'typeorm';
+import { In, Repository, type EntityManager, type FindOptionsWhere } from 'typeorm';
 
 import {
   ConflictError,
@@ -161,6 +161,22 @@ export class AuthService {
       throw new NotFoundError('User not found', { id });
     }
     return user;
+  }
+
+  // The logins in this workspace linked to any of these employees, disabled
+  // ones left out: who can sign in to act on something routed to them.
+  async usersForEmployees(employeeIds: readonly EmployeeId[]): Promise<User[]> {
+    if (employeeIds.length === 0) return [];
+    const users = await this.users.find({
+      where: { employeeId: In([...employeeIds]) } as FindOptionsWhere<User>,
+    });
+    return users.filter((user) => user.status !== 'disabled');
+  }
+
+  // Batch read for showing who did something (a decision's author).
+  async usersByIds(userIds: readonly UserId[]): Promise<User[]> {
+    if (userIds.length === 0) return [];
+    return this.users.find({ where: { id: In([...userIds]) } as FindOptionsWhere<User> });
   }
 
   async updateUserEmployeeLink(userId: UserId, employeeId: EmployeeId | null): Promise<User> {
