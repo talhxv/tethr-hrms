@@ -25,6 +25,7 @@ const JOB_POSTING_FIELDS = gql`
     listedOnWebsite
     applyUrl
     applyPath
+    applicationCount
   }
 `;
 

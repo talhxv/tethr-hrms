@@ -157,6 +157,11 @@ export class JobPostingView {
   // did not ask for a fresh link.
   @Field(() => String, { nullable: true })
   applyPath!: string | null;
+
+  // How many people applied through the HRMS. Applications sent to an outside
+  // apply form (applyUrl) never reach the HRMS, so they are not counted.
+  @Field(() => Int)
+  applicationCount!: number;
 }
 
 @ObjectType('PublishedPosting')

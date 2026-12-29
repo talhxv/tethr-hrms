@@ -607,6 +607,23 @@ export class AtsService {
     return this.applications.find({ where: { jobPostingId }, order: { createdAt: 'DESC' } });
   }
 
+  // How many applications each posting has, in one query for a whole list. A
+  // posting with none is left out of the map.
+  async applicationCountsByPosting(
+    postingIds: readonly string[],
+  ): Promise<ReadonlyMap<string, number>> {
+    const counts = new Map<string, number>();
+    if (postingIds.length === 0) return counts;
+    const rows = await this.applications.find({
+      where: { jobPostingId: In([...postingIds]) },
+      select: { id: true, jobPostingId: true },
+    });
+    for (const row of rows) {
+      counts.set(row.jobPostingId, (counts.get(row.jobPostingId) ?? 0) + 1);
+    }
+    return counts;
+  }
+
   // Applications ready for an interview (shortlisted or already interviewing);
   // the schedule picker ranks by the human rating first.
   shortlistReadyApplications(): Promise<Application[]> {

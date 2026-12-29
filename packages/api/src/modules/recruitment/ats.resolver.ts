@@ -159,10 +159,14 @@ export class AtsResolver {
   async jobPostings(): Promise<JobPostingView[]> {
     const postings = await this.ats.listPostings();
     // Live postings carry a fresh apply link so the postings page can show and
-    // copy it. The form is looked up once, not per posting.
-    const formId = postings.some((posting) => posting.isPublished)
-      ? await this.ats.applicationFormId()
-      : null;
+    // copy it. The form and the applicant counts are looked up once, not per
+    // posting.
+    const [formId, applicationCounts] = await Promise.all([
+      postings.some((posting) => posting.isPublished)
+        ? this.ats.applicationFormId()
+        : Promise.resolve(null),
+      this.ats.applicationCountsByPosting(postings.map((posting) => posting.id)),
+    ]);
     return postings.map((posting) =>
       this.toPostingView(
         posting,
@@ -173,6 +177,7 @@ export class AtsResolver {
               refId: posting.id,
             })}`
           : null,
+        applicationCounts.get(posting.id) ?? 0,
       ),
     );
   }
@@ -223,7 +228,7 @@ export class AtsResolver {
   async unpublishJobPosting(
     @Args('postingId', { type: () => ID }) postingId: string,
   ): Promise<JobPostingView> {
-    return this.toPostingView(await this.ats.unpublishPosting(toId<JobPostingId>(postingId)));
+    return this.postingView(await this.ats.unpublishPosting(toId<JobPostingId>(postingId)), null);
   }
 
   // Tethr HR posts a role directly, without a client's hiring request. Tethr
@@ -256,7 +261,7 @@ export class AtsResolver {
         : null,
       publish: input.publish ?? true,
     });
-    return this.toPostingView(posting, posting.isPublished ? await this.applyPathFor(posting) : null);
+    return this.postingView(posting, posting.isPublished ? await this.applyPathFor(posting) : null);
   }
 
   // Edits what a posting advertises. Only the fields sent are changed.
@@ -269,7 +274,7 @@ export class AtsResolver {
       Object.entries(fields).filter(([, value]) => value !== undefined),
     ) as Partial<JobPostingContent>;
     const posting = await this.ats.updatePostingContent(toId<JobPostingId>(postingId), changes);
-    return this.toPostingView(posting, posting.isPublished ? await this.applyPathFor(posting) : null);
+    return this.postingView(posting, posting.isPublished ? await this.applyPathFor(posting) : null);
   }
 
   // Puts a direct posting back on the air after it was unpublished.
@@ -280,7 +285,7 @@ export class AtsResolver {
     @Args('postingId', { type: () => ID }) postingId: string,
   ): Promise<JobPostingView> {
     const posting = await this.ats.publishDirectPosting(toId<JobPostingId>(postingId));
-    return this.toPostingView(posting, await this.applyPathFor(posting));
+    return this.postingView(posting, await this.applyPathFor(posting));
   }
 
   // Live posting state for a request (null when it was never published), so the
@@ -296,10 +301,7 @@ export class AtsResolver {
     if (!posting) {
       return null;
     }
-    return this.toPostingView(
-      posting,
-      posting.isPublished ? await this.applyPathFor(posting) : null,
-    );
+    return this.postingView(posting, posting.isPublished ? await this.applyPathFor(posting) : null);
   }
 
   private async applyPathFor(posting: JobPosting): Promise<string> {
@@ -405,7 +407,20 @@ export class AtsResolver {
     return views;
   }
 
-  private toPostingView(posting: JobPosting, applyPath: string | null = null): JobPostingView {
+  // One posting with its applicant count, for the mutations and single reads.
+  private async postingView(
+    posting: JobPosting,
+    applyPath: string | null,
+  ): Promise<JobPostingView> {
+    const counts = await this.ats.applicationCountsByPosting([posting.id]);
+    return this.toPostingView(posting, applyPath, counts.get(posting.id) ?? 0);
+  }
+
+  private toPostingView(
+    posting: JobPosting,
+    applyPath: string | null,
+    applicationCount: number,
+  ): JobPostingView {
     return {
       id: posting.id,
       title: posting.title,
@@ -431,6 +446,7 @@ export class AtsResolver {
       listedOnWebsite: posting.listedOnWebsite,
       applyUrl: posting.applyUrl,
       applyPath,
+      applicationCount,
     };
   }
 }

@@ -542,4 +542,29 @@ describe('AtsService posting lifecycle', () => {
 
     await expect(service.getPostingForRequest(REQUEST)).resolves.toBe(posting);
   });
+
+  it('counts applications per posting in one query', async () => {
+    const { service, applications } = buildService();
+    (applications.find as jest.Mock).mockResolvedValue([
+      { id: 'application-1', jobPostingId: POSTING },
+      { id: 'application-2', jobPostingId: POSTING },
+      { id: 'application-3', jobPostingId: 'posting-2' },
+    ]);
+
+    const counts = await service.applicationCountsByPosting([POSTING, 'posting-2', 'posting-3']);
+
+    expect(applications.find).toHaveBeenCalledTimes(1);
+    expect(counts.get(POSTING)).toBe(2);
+    expect(counts.get('posting-2')).toBe(1);
+    expect(counts.has('posting-3')).toBe(false);
+  });
+
+  it('skips the query when there are no postings to count', async () => {
+    const { service, applications } = buildService();
+
+    const counts = await service.applicationCountsByPosting([]);
+
+    expect(applications.find).not.toHaveBeenCalled();
+    expect(counts.size).toBe(0);
+  });
 });

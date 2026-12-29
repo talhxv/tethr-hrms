@@ -71,6 +71,8 @@ type JobPostingRecord = {
   readonly listedOnWebsite: boolean;
   readonly applyUrl: string | null;
   readonly applyPath: string | null;
+  // Applications received through the HRMS; an outside apply form's are not counted.
+  readonly applicationCount: number;
 };
 
 type ClientRecord = {
@@ -102,6 +104,18 @@ type PostingDraft = {
 type PanelMode = { readonly kind: 'create' } | { readonly kind: 'edit'; readonly id: string };
 
 type PostingStatus = 'published' | 'closed' | 'unpublished';
+
+const countFormat = new Intl.NumberFormat('en');
+
+const applicantCountLabel = (count: number): string => {
+  if (count === 0) return 'No applicants yet';
+  return count === 1 ? '1 applicant' : `${countFormat.format(count)} applicants`;
+};
+
+// An outside apply form keeps its applications to itself, so a posting that
+// uses one and has none in the HRMS says so instead of showing a misleading 0.
+const usesOutsideFormOnly = (posting: JobPostingRecord): boolean =>
+  posting.applyUrl !== null && posting.applicationCount === 0;
 
 const statusOf = (posting: JobPostingRecord, today: string): PostingStatus => {
   if (!posting.isPublished) return 'unpublished';
@@ -347,7 +361,7 @@ export const JobPostingsPage = () => {
     {
       key: 'title',
       header: 'Role',
-      width: '34%',
+      width: '30%',
       hideable: false,
       sortValue: (posting) => posting.title,
       render: (posting) => (
@@ -375,6 +389,18 @@ export const JobPostingsPage = () => {
       },
     },
     {
+      key: 'applicants',
+      header: 'Applicants',
+      width: '10%',
+      sortValue: (posting) => posting.applicationCount,
+      render: (posting) =>
+        usesOutsideFormOnly(posting) ? (
+          <span className="employee-secondary">Outside form</span>
+        ) : (
+          <span className="tabular-nums">{countFormat.format(posting.applicationCount)}</span>
+        ),
+    },
+    {
       key: 'website',
       header: 'On tethrhq.com',
       width: '16%',
@@ -389,14 +415,14 @@ export const JobPostingsPage = () => {
     {
       key: 'source',
       header: 'Source',
-      width: '18%',
+      width: '14%',
       sortValue: (posting) => (posting.sourceHiringRequestId ? 1 : 0),
       render: (posting) => (posting.sourceHiringRequestId ? 'Hiring request' : 'Posted directly'),
     },
     {
       key: 'posted',
       header: 'Posted',
-      width: '18%',
+      width: '16%',
       sortValue: (posting) => posting.postedAt ?? '',
       render: (posting) => (posting.postedAt ? formatDate(posting.postedAt) : '—'),
     },
@@ -603,8 +629,22 @@ export const JobPostingsPage = () => {
     const link = applyLink(posting);
     return (
       <>
-        {status === 'published' ? (
-          <div className="record-list">
+        <div className="record-list">
+          <div className="record-item">
+            <div>
+              <div className="employee-primary">
+                {usesOutsideFormOnly(posting)
+                  ? 'Applications go to the outside form'
+                  : applicantCountLabel(posting.applicationCount)}
+              </div>
+              <div className="employee-secondary">
+                {usesOutsideFormOnly(posting)
+                  ? 'This count only includes applications sent through the HRMS.'
+                  : 'Everyone who applied through the HRMS, at any stage.'}
+              </div>
+            </div>
+          </div>
+          {status === 'published' ? (
             <div className="record-item">
               <div>
                 <div className="employee-primary">
@@ -615,8 +655,8 @@ export const JobPostingsPage = () => {
                 {link ? <div className="employee-secondary"><code>{link}</code></div> : null}
               </div>
             </div>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
         <div className="record-panel-actions record-panel-actions-wrap">
           <button
             className="button button-primary"
