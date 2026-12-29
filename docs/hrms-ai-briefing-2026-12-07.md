@@ -1,18 +1,25 @@
 # Tethr HRMS: AI briefing pack
 
-**As of:** Wednesday 16 December 2026 (first written 7 Dec; this file is updated as the HRMS changes)
-**Current version in production:** 1.9.0 (released 11–15 December 2026; API and web app checked live on 16 Dec)
-**Status: parked.** Active development paused on 16 Dec 2026. Production keeps running for Tethr's own HR. What is left open is in §5, and §9 says where to pick up.
+**As of:** Wednesday 30 December 2026 (first written 7 Dec; this file is updated as the HRMS changes)
+**Current version in production:** 1.10.0 (released 28–30 December 2026; API and web app checked live on 30 Dec)
+**Status: active again.** Development was paused from 16 Dec and resumed on 28 Dec. Production keeps running for Tethr's own HR. What is left open is in §5, and §9 says where to pick up.
 **Live app:** https://app.tethrhq.com · **API:** https://api.tethrhq.com
 **Code:** https://github.com/talhxv/tethr-hrms (branch `main`)
-**Trackers:** Linear, the launch Google Sheet and the QA sheet were all updated on 16 Dec 2026 to match this file
+**Trackers:** Linear, the launch Google Sheet and the QA sheet were all updated on 30 Dec 2026 to match this file
 
-### What changed since the last update (9 → 16 Dec)
+### What changed since the last update (16 → 30 Dec)
+- **1.10.0 is live (30 Dec, TET-341): managers approve leave.** A leave request goes to the employee's manager, the person they report to in their current role. It goes to HR when there is no manager or the manager has no login. HR logs leave, keeps the balances, and can step in; the request then shows "HR stepped in". Requests waiting over 3 days are flagged, and nothing escalates automatically. Managers see their team's days left. Requests and decisions post to Slack #hrms-leaves-triage (`SLACK_LEAVE_WEBHOOK_URL`), never with the reason. Leave emails are written but off until production email (TET-300).
+- **Also in 1.10.0:** job postings show applicant counts, the Shortlists page explains who a round goes to ("Send to client"), and two leave display bugs are fixed (QA-010, QA-011).
+- **Managers don't receive requests yet.** None of the 14 managers in production has a login linked to their employee record, so every request still goes to HR until those are linked.
+- **The old API copy struck again** (TET-310). 50 seconds after the 30 Dec migration added two leave columns, it tried 54 times to remove them. The safeguard rolled every attempt back, and nothing was lost. **Keep the safeguard**; see §2.
+- **Next:** leave part 2, an HR balances page for every employee plus a read-only view for client admins (TET-342).
+
+### Earlier: 9 → 16 Dec
 - **Three releases shipped and are live:** 1.7.0 (9 Dec, monthly offers and contract review, TET-313), 1.8.0 (10 Dec, portal link in the first offer email, TET-314) and 1.9.0 (11–15 Dec, TET-315). 1.9.0 adds Delete candidate, **Make inactive** for employees who leave (employees are never deleted), an application status dropdown, Bank Al Habib questions that show only what applies, a new-look application page, single-currency offers, and the QA-009 fix.
 - **Pre-hire onboarding works end to end in production** (TET-312, Done). On 11 Dec a Tethr hire came through the application form, got their offer and contract from n8n, signed, and became an active employee (TE-TET-0008). All 4 automation runs since 9 Dec succeeded.
 - **The old API copy behind the 7 Dec incident seems to still exist** (TET-310). From 15 Dec it tried 11 times to remove a column a migration had just added. The safeguard rolled every attempt back, and nothing was lost. **Keep the safeguard**; see §2.
 - **QA-009** (Delete candidate failed with a payroll error) was fixed and released in 1.9.0.
-- **The HRMS is parked** from 16 Dec.
+- **The HRMS was parked** from 16 Dec (resumed 28 Dec).
 
 ### Earlier: 8 → 9 Dec
 - **First live onboarding run through the real n8n workflow** (TET-312). The offer step, the n8n callback with the Gmail draft and letter, Mark sent, the candidate's acceptance in the portal, the automatic employee record (TE-TET-0008) and the onboarding form all worked. The contract step got no reply from n8n yet; the automations team is finishing that branch. See §5c.
@@ -87,7 +94,8 @@ Deploys are **manual** (Redeploy in Coolify). There is no auto-deploy webhook ye
 - **8 Dec finding:** an API copy was running on the maintainer's laptop. It was started at 00:42 on 8 Dec from a local AI coding session, and its local `.env` pointed at the production database. Its code predates 1.6.0, so it has no offer fields and no onboarding module. It picked up production's background events every 5 seconds and marked onboarding requests as done without sending them, so an offer made at 21:27 never reached n8n. It was stopped at 21:33. It is the **strongest suspect** for the incident, but that isn't proven: we can't confirm that a copy running earlier had automatic schema changes switched on.
 - **Rule from now on:** never run a local API against the production database. Point local `.env` files at a local database.
 - **15 Dec finding: the copy is probably still out there.** A migration on 15 Dec added a column to the form questions table. From about 15 seconds later, the query history shows 11 attempts to remove it (`ALTER TABLE "form_fields" DROP COLUMN "showWhen"`). The column survived, because each attempt was rolled back: the same copy also tries to remove the four offer columns, the guard view refuses, and the whole change is undone. That fits a copy whose code predates 1.6.0, with `DATABASE_SYNCHRONIZE` on, restarting now and then. The live API runs 1.9.0 and refuses to start with that setting. Nothing on the maintainer's laptop was connected to production on 16 Dec.
-- **Still open (TET-310):** **do not drop the guard view** `offers_offer_columns_guard`. Without it, the next restart of the old copy would remove the offer columns and the new form column, breaking Create offer and the onboarding form. To find the copy: look up the 15 Dec `DROP COLUMN` statements in Supabase → Logs → Postgres, confirm the Render `tethr-api` service is suspended, and check Coolify for a second API app. The sure fix is to rotate the database password and update it only in the Coolify API.
+- **30 Dec finding: it happened again.** The LeaveManagerApproval migration added two `leave_requests` columns at 21:39 UTC on 29 Dec. Fifty seconds later the query history shows attempts to remove them, 54 each by 23:05 UTC, with the 15 Dec form column attempts rising by the same 54. So the copy's code predates 1.9.0. Everything was rolled back. Nothing on the maintainer's laptop was connected, and the live Coolify API runs the new code. Both times, attempts began within a minute of a migration. The copy may retry constantly while it runs, showing up only when a migration adds a column it doesn't know. Search Supabase → Logs → Postgres for 29 Dec 21:39–23:05 UTC, and Render `tethr-api` Events for the same window.
+- **Still open (TET-310):** **do not drop the guard view** `offers_offer_columns_guard`. Without it, the next restart of the old copy would remove the offer columns, the form column and the two leave columns, breaking Create offer, the onboarding form and leave approval. To find the copy: look up the 15 Dec `DROP COLUMN` statements in Supabase → Logs → Postgres, confirm the Render `tethr-api` service is suspended, and check Coolify for a second API app. The sure fix is to rotate the database password and update it only in the Coolify API.
 
 ---
 
@@ -97,6 +105,7 @@ Source: `CHANGELOG.md` (versioned release notes) and the Slack-ready summary in 
 
 | Version | Date | Release | Headline |
 |---|---|---|---|
+| **1.10.0** | 28–30 Dec 2026 | Managers approve leave | Leave requests go to the employee's manager (HR when there is no manager or login); HR can step in; requests waiting over 3 days are flagged; managers see their team's days left; Slack #hrms-leaves-triage. Applicant counts on job postings; clearer Shortlists. QA-010 and QA-011 fixed. |
 | **1.9.0** | 11–15 Dec 2026 | Make inactive and smarter forms | Delete candidate; **Make inactive** with a reason and last working day (employees are never deleted); application status dropdown; Bank Al Habib question first, showing only the bank questions that apply; new-look application page; single-currency offers; "Team or client" removed from postings; QA-009 fixed. |
 | **1.8.0** | 10 Dec 2026 | Portal link in the offer email | The portal link goes in the first offer email; draft offers can be withdrawn; a second offer after an acceptance is refused; workflow request version 5. |
 | **1.7.0** | 9 Dec 2026 | Monthly offers and contract review | Monthly salaries in USD or PKR; the contract and salary letter are made automatically once the new hire sends their details; HR reviews the contract before it is sent; no NDA. |
@@ -120,7 +129,7 @@ Source: `CHANGELOG.md` (versioned release notes) and the Slack-ready summary in 
 
 > The changelog covers one maintainer's work. Finance, the hiring pipeline (ATS), the interface rebuild and the reliability work by other contributors were built earlier and are listed below from the Linear tracker.
 >
-> In Linear, each release since the launch has a Done issue: TET-291 (1.0), TET-292 (1.1), TET-293 (1.2), TET-294 (1.3–1.4), TET-295 (1.5), TET-296 (1.6.0), TET-297 (1.6.1), TET-309 (1.6.2), TET-313 (1.7.0), TET-314 (1.8.0), TET-315 (1.9.0). The onboarding intake links (0.6.0) are TET-286.
+> In Linear, each release since the launch has a Done issue: TET-291 (1.0), TET-292 (1.1), TET-293 (1.2), TET-294 (1.3–1.4), TET-295 (1.5), TET-296 (1.6.0), TET-297 (1.6.1), TET-309 (1.6.2), TET-313 (1.7.0), TET-314 (1.8.0), TET-315 (1.9.0), TET-341 (1.10.0). The onboarding intake links (0.6.0) are TET-286.
 
 ### Capability map: what exists in the product today
 
@@ -128,7 +137,7 @@ Source: `CHANGELOG.md` (versioned release notes) and the Slack-ready summary in 
 |---|---|---|
 | **Platform:** login, roles and permissions, workspaces, audit log, approval engine, notifications (email and Slack), documents and storage, background jobs, PDF rendering | ✅ | ✅ |
 | **Core HR:** employee records, organisation structure, positions, dated assignments, org chart, directory, profile, making an employee inactive with a reason (1.9.0), private HR records, onboarding checklists | ✅ | ✅ Staff records are the working record |
-| **Leave:** leave types, balances, holiday calendars, request, approve and reject | ✅ | ✅ Tethr staff (Annual Leave, 10 days; Pakistan 2026 holidays) |
+| **Leave:** leave types, balances, holiday calendars, request, approve and reject; manager approval with HR stepping in, team balances for managers, Slack posts (1.10.0) | ✅ | ✅ Tethr staff (Annual Leave, 10 days; Pakistan 2026 holidays). Requests go to HR until managers' logins are linked. No HR balances page yet (TET-342). |
 | **Attendance:** check in and out, time entries, manual hours, timesheet approval, history grid | ✅ | ✅ Tethr staff |
 | **Employee self-service app** | ✅ | ✅ |
 | **Compensation:** pay components, salary structures, salary revisions, bonuses | ✅ | ⚠️ Built, not yet trusted by Finance |
@@ -177,11 +186,12 @@ Source: the Launch tracker tab of the internal-launch Google Sheet (§7).
 | 22, 37 | BoD role and onboarding | Deferred | Define the role and its data scope | TET-305 |
 
 ### 5b. Bugs (QA log)
-Source: the QA Google Sheet (§7). 9 bugs logged; 7 fixed, 2 open. The fixes for QA-002 and QA-003 are still only on the maintainer's machine (not yet released).
+Source: the QA Google Sheet (§7). 11 bugs logged; 9 fixed, 2 open. The fixes for QA-002 and QA-003 are still only on the maintainer's machine (not yet released).
 
 | ID | Severity | Status | Bug |
 |---|---|---|---|
 | **QA-008** | **High** | **Open** (Linear TET-311) | After HR closes a candidate's onboarding, a new offer can't be made for that candidate ("offer active for this application"). Closing doesn't withdraw the offer. |
+| QA-010, 011 | Low | Fixed 30 Dec, released in 1.10.0 (6924a68) | The Leave balance card showed this year's label over next year's numbers; the Approved status was cut off in the employee's requests table. |
 | QA-009 | Medium | Fixed 14 Dec, released in 1.9.0 (56e61c4) | Delete candidate failed with a payroll error for candidates who had accepted an offer. |
 | QA-007 | High | Fixed 7 Dec (fae9117; follow-ups TET-310) | Create offer failed with an "employmentBasis" error. An old copy of the API kept removing offer fields from the live database. |
 | **QA-004** | **High** | **Open** (Linear TET-298) | An employee who forgets to check out for about 6 weeks can never check out (technical error), and HR cannot close the session for them. Shorter forgotten sessions save unrealistic days (e.g. 200 hours). |
@@ -190,6 +200,7 @@ Source: the QA Google Sheet (§7). 9 bugs logged; 7 fixed, 2 open. The fixes for
 | QA-001, 003, 005 | Low | Fixed | Profile card overflow, feedback wording, attendance decimals |
 
 ### 5c. Work in flight
+- **Leave, part 2 (TET-342):** an HR balances page for every employee (allowance, used, pending and left; workspace filter; export; history; adjust an allowance; log past leave) and a read-only balances view for client admins. Decided 29 Dec: HR doesn't approve leave, managers do. HR logs leave and keeps the balances. Before part 1 helps, the 14 managers' logins must be linked to their employee records.
 - **Pre-hire onboarding (1.6.x)**, checked 8 Dec:
   - **In production:** the migrations are applied, the shared secret is set, and the workflow address (n8n.tethrhq.com) is set. Until 8 Dec, 0 automation runs and 0 onboarding cases existed.
   - **Employer mapping** was empty, which would have made every run fail. It's now filled in for Tethr, PwrTech and SynAck. Each **client key is that employer's Notion Clients page ID**, because the n8n "Switch - Client" steps match on it. Employee IDs continue from Notion: TE-TET-0008, TE-PWR-0013, TE-SYN-0006.
@@ -235,8 +246,9 @@ The original roadmap runs in dependency order: Phase 0 Platform → 1 Core HR �
 | Linear | Item | Priority | State |
 |---|---|---|---|
 | TET-311 | Fix QA-008 (closing an onboarding leaves its offer active) | High | Todo |
-| TET-310 | Incident follow-up: an old API copy still tried to change the live database on 15 Dec (rolled back by the safeguard). Find it via the Supabase logs, Render and Coolify, or rotate the database password. **Keep the guard view.** | High | Todo |
+| TET-310 | Incident follow-up: an old API copy still tried to change the live database on 15 and 30 Dec (rolled back by the safeguard). Find it via the Supabase logs, Render and Coolify, or rotate the database password. **Keep the guard view.** | High | Todo |
 | TET-298 | Fix QA-004 (stale check-in sessions) | High | Todo |
+| TET-342 | Leave part 2: HR balances page and client admin balances view | Medium | Todo |
 | TET-302 | Name the launch owner and sign the role access matrix (management) | High | Todo |
 | TET-299 | API error tracking and a named alert owner | High | Todo |
 | TET-300 | Turn on production email (Resend) for invites, resets and the new-hire portal | High | Todo |
@@ -323,8 +335,8 @@ Engineering hardening from the September 2026 audit has its own Linear project (
 
 ## 9. Suggested first tasks for the AI
 
-0. **Where to pick up after the pause, in order:** find the old API copy or rotate the database password (TET-310); confirm the salary letter and currency points with the automations team (TET-315); fix QA-008 (TET-311) and QA-004 (TET-298); release the QA-002 and QA-003 fixes; then the open launch items in §5a.
-1. **Keep the three trackers in step.** Linear, the launch Google Sheet and the QA sheet were all brought up to date on 16 Dec. When an item changes in one, update the others, and add a row to the sheet's Activity log.
+0. **Where to pick up, in order:** rotate the database password or find the old API copy (TET-310); link the 14 managers' logins to their employee records so leave reaches them; build leave part 2 (TET-342); confirm the salary letter and currency points with the automations team (TET-315); fix QA-008 (TET-311) and QA-004 (TET-298); release the QA-002 and QA-003 fixes; then the open launch items in §5a.
+1. **Keep the three trackers in step.** Linear, the launch Google Sheet and the QA sheet were all brought up to date on 30 Dec. When an item changes in one, update the others, and add a row to the sheet's Activity log.
 2. **Write a one-page management status update** from §3–§5: shipped since launch, live vs not live, blockers, and decisions needed with an owner for each.
 3. **Turn §5d into a decision log** with an owner and a target date for each decision.
 4. **Draft the Finance request**: a plain-language list of what Finance must send to start the payroll parallel run (tracker item 40).

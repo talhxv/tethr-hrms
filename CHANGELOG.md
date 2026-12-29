@@ -8,6 +8,7 @@ Major features and changes, newest first.
 
 | Version | Release |
 |---|---|
+| 1.10.0 | Managers approve leave |
 | 1.9.0 | Make inactive and smarter forms |
 | 1.8.0 | Portal link in the offer email |
 | 1.7.0 | Monthly offers and contract review |
@@ -30,6 +31,42 @@ Major features and changes, newest first.
 | 0.1.0 | Workspaces and clients |
 
 ---
+
+## 1.10.0: Managers approve leave
+
+### Added
+- **Managers approve leave.** A leave request now goes to the employee's manager, the person they report to in their current role. It goes to HR instead when the employee has no manager, or when the manager has no HRMS login. Each request records who it was sent to and who decided it. HR keeps logging leave and looking after balances.
+- Managers see **"1 leave request is waiting for you"** on their home page. On their Leave page, a **Waiting for you** list lets them approve or reject each request, with an optional note.
+- Managers see **their team's leave**: each person's allowance, used, pending and days left, including leave already booked into next year.
+- HR can still decide a request that is waiting on a manager. The HRMS asks first ("Approve instead of …?"), and the request then shows **HR stepped in**.
+- The HR leave page has a **With** column and filter showing who each request is waiting on, and counts for **Pending**, **With HR** and **Waiting over 3 days**. Requests waiting more than 3 days are highlighted. Nothing is escalated automatically.
+- Employees see **Waiting on** or **Approved by** with a name on their own requests.
+- New leave requests, decisions and cancellations post to the **#hrms-leaves-triage** Slack channel. The reason for the leave is never included. Matching emails are written but stay off until production email is set up (TET-300).
+- Job postings show **how many people applied**: an Applicants column, and "2 applicants" when a posting is opened. Postings that send people to an outside form show **Outside form** until someone applies through the HRMS, since those applications never reach it.
+
+### Changed
+- The **Shortlists** page says which client a role's rounds go to. For Tethr's own roles it explains there is no client and points to Candidates instead.
+- **Present** is now **Send to client**, with a confirm that says the client is not notified. The round panel has the send and close actions. Drafts count candidates, answers read "0 of 2 answered", and a failed send or close is shown.
+- Client admins see the leave page as **Leave requests** for their workspace.
+
+### Fixed
+- The employee's **Leave balance** card said this year while showing next year's balance, for leave booked into January (QA-010).
+- The **Approved** status was cut off in the employee's leave requests table (QA-011).
+
+### Upgrade notes
+- One migration, `1793830000000-LeaveManagerApproval`. It adds two columns to leave requests (who the request was sent to, and whether a manager or HR decided it) and an index. It also gives the new team-leave permission to the existing admin, HR, Finance, client and employee roles: 77 roles in production, with the 2 pre-hire roles left out. It was applied in production on 30 Dec, before the deploy.
+- New API setting `SLACK_LEAVE_WEBHOOK_URL` for the leave channel. Without it, leave notices only go to the API log, never to the alerts channel.
+- The API and web app were redeployed in Coolify on 30 Dec and checked live.
+
+### Known issues
+- **None of the 14 managers in production has an HRMS login linked to their employee record.** Until those logins are linked, every request still goes to HR.
+- The one pending leave request in production dates from 16 Nov, before this release, so it stays with HR.
+- Part 2 is not built yet. It covers an HR balances page for every employee (allowance, used, pending and left; a workspace filter; export; history; adjusting an allowance; logging past leave) and a read-only balances view for client admins.
+- QA-008 (closing an onboarding leaves its offer active) and QA-004 (forgotten check-outs) are still open.
+
+### Operations notes
+- Local testing on 29–30 Dec sent about 6 posts with demo names to #hrms-leaves-triage. They can be deleted.
+- The old API copy (TET-310) showed up again. It first tried to remove the two new leave columns 50 seconds after the migration added them, and the database's query history shows 54 attempts by 04:05 PKT on 30 Dec. Each attempt also tried to remove the 15 Dec form column, so the copy's code predates 1.9.0. Every attempt was rolled back by the safeguard, and the columns are intact. Nothing on the maintainer's laptop was connected. **Keep the safeguard.** Rotating the database password is the sure fix.
 
 ## 1.9.0: Make inactive and smarter forms
 

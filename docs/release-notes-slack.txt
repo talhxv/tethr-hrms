@@ -1,4 +1,13 @@
-:rocket: *Tethr HRMS release notes: v1.0.0 to v1.9.0*
+:rocket: *Tethr HRMS release notes: v1.0.0 to v1.10.0*
+
+*v1.10.0 · Managers approve leave*
+• Leave requests now go to the employee's manager. HR keeps logging leave and looking after balances
+• Managers see waiting requests on their home page, approve or reject them, and see how many days each person on their team has left
+• HR sees who each request is waiting on and which have waited over 3 days, and can step in. The request then says *HR stepped in*
+• Employees see *Waiting on* or *Approved by* with a name
+• New requests and decisions post to #hrms-leaves-triage, without the reason
+• Job postings show how many people applied, and the Shortlists page explains who a round goes to
+• Requests reach managers once their logins are linked to their employee records. Until then they go to HR
 
 *v1.9.0 · Make inactive and smarter forms*
 • *Delete candidate* on the candidate panel. If the person is already an employee, HR makes them inactive instead, with a reason and last working day
