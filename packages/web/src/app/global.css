@@ -10262,7 +10262,7 @@ label.record-field-label {
   font-weight: var(--hrms-font-weight-medium);
 }
 
-/* One control: the currency, the amount, and how often it is paid. */
+/* One field: the currency, the amount, and how often it is paid. */
 .offer-money {
   display: flex;
   align-items: stretch;
@@ -10279,7 +10279,6 @@ label.record-field-label {
   outline-offset: 1px;
 }
 
-.offer-money select,
 .offer-money input {
   min-width: 0;
   height: 100%;
@@ -10289,7 +10288,6 @@ label.record-field-label {
   border-radius: 0;
 }
 
-.offer-money select:focus-visible,
 .offer-money input:focus-visible {
   outline: none;
 }
@@ -10299,14 +10297,15 @@ label.record-field-label {
   border-color: var(--hrms-color-text-danger);
 }
 
-.offer-money .offer-money-currency {
+/* The employer's currency: fixed, so a label rather than a control. */
+.offer-money .offer-money-code {
+  display: flex;
   flex: 0 0 auto;
-  /* Explicit, so the native list stays readable in Windows dark mode. */
-  background-color: var(--hrms-color-background-secondary);
-  padding: 0 var(--hrms-space-2) 0 var(--hrms-space-3);
+  align-items: center;
+  padding: 0 var(--hrms-space-3);
+  color: var(--hrms-color-text-secondary);
   border-right: 1px solid var(--hrms-color-border-light);
   font-weight: var(--hrms-font-weight-medium);
-  cursor: pointer;
 }
 
 .offer-money .offer-money-amount {

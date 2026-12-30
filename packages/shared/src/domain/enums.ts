@@ -274,8 +274,9 @@ export type OnboardingCaseStatus = (typeof ONBOARDING_CASE_STATUSES)[number];
 export const ONBOARDING_AUTOMATION_STEPS = ['offer', 'contract'] as const;
 export type OnboardingAutomationStep = (typeof ONBOARDING_AUTOMATION_STEPS)[number];
 
-// The currencies an offer can be made in. The onboarding letters print the
-// monthly salary in both, so an offer in one also states the other.
+// The two currencies offers are made in today. An offer takes its employer's
+// currency (PKR for Tethr, USD for client workspaces); the onboarding
+// automation works out the other figure for the letters.
 export const OFFER_CURRENCIES = ['USD', 'PKR'] as const;
 export type OfferCurrency = (typeof OFFER_CURRENCIES)[number];
 

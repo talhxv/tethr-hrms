@@ -1,19 +1,13 @@
-import {
-  EMPLOYMENT_BASES,
-  OFFER_CURRENCIES,
-  type EmploymentBasis,
-  type OfferCurrency,
-} from '@hrms/shared';
+import { EMPLOYMENT_BASES, type EmploymentBasis } from '@hrms/shared';
 import { useRef, useState, type FormEvent } from 'react';
 
 import { focusFirstByName } from '../../../components/form/validation';
 
-// What the hiring board sends to createOffer. Salaries are monthly. The other
-// currency is not asked for here: the onboarding automation works it out.
+// What the hiring board sends to createOffer. Salaries are monthly, in the
+// employer's currency (PKR for Tethr, USD for clients), which the API sets.
+// The other currency is not asked for: the onboarding automation works it out.
 export type OfferFormValues = {
   readonly baseSalary: number;
-  readonly salaryCurrency: OfferCurrency;
-  readonly equivalentMonthlySalary: number | null;
   readonly startDate: string;
   readonly probationDays: number | null;
   readonly noticePeriodDays: number | null;
@@ -23,6 +17,8 @@ export type OfferFormValues = {
 };
 
 type OfferFormProps = {
+  // The employer's currency, which the salary is entered in.
+  readonly currency: string;
   // Keeps ids unique when several applications are open in the panel.
   readonly idPrefix: string;
   readonly submitting: boolean;
@@ -44,14 +40,19 @@ const positive = (value: string): boolean => Number(value) > 0;
 const days = (value: string): string => `${value} day${value === '1' ? '' : 's'}`;
 
 /**
- * A new offer, in the order HR decides it: the monthly salary in the one
- * currency HR picks, when they start and how they are engaged, then the
+ * A new offer, in the order HR decides it: the monthly salary in the
+ * employer's currency, when they start and how they are engaged, then the
  * probation and notice terms, which are usually the defaults and so stay
  * folded away until changed.
  */
-export const OfferForm = ({ idPrefix, submitting, onSubmit, onCancel }: OfferFormProps) => {
+export const OfferForm = ({
+  currency,
+  idPrefix,
+  submitting,
+  onSubmit,
+  onCancel,
+}: OfferFormProps) => {
   const formRef = useRef<HTMLFormElement>(null);
-  const [currency, setCurrency] = useState<OfferCurrency>('USD');
   const [salary, setSalary] = useState('');
   const [startDate, setStartDate] = useState('');
   const [basis, setBasis] = useState<EmploymentBasis>('fullTime');
@@ -88,8 +89,6 @@ export const OfferForm = ({ idPrefix, submitting, onSubmit, onCancel }: OfferFor
     try {
       await onSubmit({
         baseSalary: Number(salary),
-        salaryCurrency: currency,
-        equivalentMonthlySalary: null,
         startDate,
         probationDays: probation === '' ? null : Number(probation),
         noticePeriodDays: notice === '' ? null : Number(notice),
@@ -121,23 +120,14 @@ export const OfferForm = ({ idPrefix, submitting, onSubmit, onCancel }: OfferFor
 
       <div className="offer-form-section">
         <label className="offer-form-label" htmlFor={name('salary')}>
-          Monthly salary
+          Monthly salary in {currency}
         </label>
         <div className="offer-money">
-          <select
-            aria-label="Currency"
-            className="offer-money-currency"
-            name={name('currency')}
-            value={currency}
-            onChange={(event) => setCurrency(event.target.value as OfferCurrency)}
-          >
-            {OFFER_CURRENCIES.map((code) => (
-              <option key={code} value={code}>
-                {code}
-              </option>
-            ))}
-          </select>
+          <span aria-hidden="true" className="offer-money-code">
+            {currency}
+          </span>
           <input
+            aria-describedby={name('salary-hint')}
             autoComplete="off"
             className="offer-money-amount"
             id={name('salary')}
@@ -153,6 +143,9 @@ export const OfferForm = ({ idPrefix, submitting, onSubmit, onCancel }: OfferFor
             / month
           </span>
         </div>
+        <span className="offer-form-hint" id={name('salary-hint')}>
+          Set by the employer: PKR for Tethr, USD for clients.
+        </span>
       </div>
 
       <fieldset className="offer-segment">

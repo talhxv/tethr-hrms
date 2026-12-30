@@ -29,8 +29,12 @@ to HR first (the HRMS posts them in Slack), never straight to the candidate: HR 
 emails the contract from Gmail, then clicks **Mark contract sent**, which is what lets the
 candidate sign in their portal. The workflow must not email the contract to the candidate.
 
-**Salaries are monthly**, always sent in both currencies (`monthlySalaryUsd`,
-`monthlySalaryPkr`). `offer.currency` is the one the offer was made in.
+**Salaries are monthly**, in the employer's currency: **PKR for Tethr hires, USD for client
+placements** (PwrTech, SynAck). HR does not choose it; it is each workspace's default currency.
+`offer.currency` says which one it is, and its figure (`monthlySalaryPkr` or
+`monthlySalaryUsd`) is always set. The other figure is `null` unless HR stated one: **the
+workflow works out the other currency itself**. (Hires from before 31 Dec 2026 may still carry
+both figures.)
 
 ## What the workflow receives
 
@@ -62,7 +66,7 @@ candidate sign in their portal. The workflow must not email the contract to the 
     "employmentType": "Full-Time",
     "currency": "USD",
     "monthlySalaryUsd": 1800,
-    "monthlySalaryPkr": 504000,
+    "monthlySalaryPkr": null,
     "startDate": "2027-01-04",
     "probationDays": 90,
     "noticePeriodDays": 30,
@@ -204,7 +208,7 @@ The HRMS refuses to start a step and tells HR why when:
 | Situation                                                   | HRMS message                                                      |
 | ----------------------------------------------------------- | ----------------------------------------------------------------- |
 | Employer has no client id                                   | "… is not linked to a workflow client yet"                        |
-| Salary missing in USD or PKR                                | "Add the monthly salary in both USD and PKR first"                |
+| No monthly salary in the offer's currency                   | "Add the monthly salary first"                                    |
 | Contract for an intern at a client (no template)            | "There is no contract template for an intern placed at …"         |
 | Client part-time contract without dates                     | "Add the part-time start and end dates first"                     |
 | Contract step without a Drive folder                        | "Run the offer step first, or add the folder link by hand"        |

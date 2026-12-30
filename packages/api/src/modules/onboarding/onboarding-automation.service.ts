@@ -540,6 +540,11 @@ export class OnboardingAutomationService {
     } catch {
       throw new ValidationFailedError('The webhook URL is not a valid URL.');
     }
+    if (holdsSeveralAddresses(value)) {
+      throw new ValidationFailedError(
+        'The webhook URL holds more than one address. Clear the box and paste the URL once.',
+      );
+    }
     const httpsRequired = this.config.get('NODE_ENV') === 'production';
     if (url.protocol !== 'https:' && (httpsRequired || url.protocol !== 'http:')) {
       throw new ValidationFailedError(
@@ -625,6 +630,14 @@ const normalizeClientKeys = (input: Readonly<Record<string, string>>): Record<st
       .filter(([organizationId, clientId]) => organizationId.length > 0 && clientId.length > 0),
   );
 
+// A second URL pasted onto the first (or a space between two) still parses as
+// one URL, but the workflow answers it with 404, so it is refused on save.
+export const holdsSeveralAddresses = (value: string): boolean => {
+  const trimmed = value.trim();
+  const first = trimmed.indexOf('://');
+  return /\s/.test(trimmed) || (first !== -1 && trimmed.indexOf('://', first + 3) !== -1);
+};
+
 // The workflow-fit rules, pure so they are unit tested. Mirrors what the
 // workflow's branches can actually handle.
 export const stepBlocker = (
@@ -636,8 +649,7 @@ export const stepBlocker = (
     | 'employmentBasis'
     | 'partTimeStartDate'
     | 'partTimeEndDate'
-    | 'monthlySalaryUsd'
-    | 'monthlySalaryPkr'
+    | 'monthlySalary'
     | 'documentsFolderUrl'
   >,
   step: OnboardingAutomationStep,
@@ -646,10 +658,9 @@ export const stepBlocker = (
   if (!clientKeys[onboarding.organizationId]?.trim()) {
     return missingClientMessage(onboarding.employerName);
   }
-  const usd = Number(onboarding.monthlySalaryUsd ?? 0);
-  const pkr = Number(onboarding.monthlySalaryPkr ?? 0);
-  if (!(usd > 0) || !(pkr > 0)) {
-    return 'Add the monthly salary in both USD and PKR first. The letters and the salary calculation use both.';
+  // Only the offer's own currency is needed: the workflow works out the other.
+  if (!(Number(onboarding.monthlySalary ?? 0) > 0)) {
+    return 'Add the monthly salary first. The letters print it.';
   }
   const clientSide = onboarding.organizationId !== onboarding.hiringOrganizationId;
   if (step === 'contract' && clientSide) {

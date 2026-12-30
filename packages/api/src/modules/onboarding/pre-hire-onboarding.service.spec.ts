@@ -516,6 +516,25 @@ describe('PreHireOnboardingService', () => {
     });
   });
 
+  it('sets the one monthly salary in the offer currency and clears the other figure', async () => {
+    const { service } = build(
+      baseCase({
+        status: 'accepted',
+        salaryCurrency: 'PKR',
+        monthlySalary: '60000.00',
+        monthlySalaryUsd: '1000.00',
+        monthlySalaryPkr: '60000.00',
+      }),
+    );
+    const saved = await service.setMonthlySalary('offer-1', 65000);
+    expect(saved).toMatchObject({
+      monthlySalary: '65000.00',
+      monthlySalaryPkr: '65000.00',
+      monthlySalaryUsd: null,
+    });
+    await expect(service.setMonthlySalary('offer-1', 0)).rejects.toThrow('more than zero');
+  });
+
   it('activates only when every step is done, switching the login to an employee', async () => {
     const incomplete = build(baseCase({ status: 'accepted', employeeId: 'employee-1' as never }));
     await expect(incomplete.service.activate('offer-1')).rejects.toThrow(

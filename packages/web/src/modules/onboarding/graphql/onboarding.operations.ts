@@ -85,8 +85,6 @@ export const ONBOARDING_FOR_OFFER_QUERY = gql`
       documentsFolderUrl
       inviteUrl
       automationReady
-      monthlySalaryUsd
-      monthlySalaryPkr
       inviteEmailAvailable
       runs {
         id

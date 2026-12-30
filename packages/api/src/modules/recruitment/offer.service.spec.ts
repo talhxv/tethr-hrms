@@ -6,6 +6,7 @@ import type { TenantContextService } from '../../core/tenancy/tenant-context.ser
 import type { TenantScopedRepository } from '../../core/tenancy/tenant-scoped.repository';
 import type { AssignmentService } from '../assignment/assignment.service';
 import type { EmployeeService } from '../employee/employee.service';
+import type { OrganizationService } from '../organization/organization.service';
 import type { PositionService } from '../position/position.service';
 
 import { Application } from './entities/application.entity';
@@ -143,6 +144,12 @@ const buildService = (
     getOrganizationId: jest.fn().mockReturnValue(TETHR),
     getUserId: jest.fn().mockReturnValue('user-hr'),
   } as unknown as TenantContextService;
+  // Each workspace's default currency: Tethr pays in PKR, clients in USD.
+  const organizations = {
+    getById: jest.fn((id: string) =>
+      Promise.resolve({ id, defaultCurrency: id === TETHR ? 'PKR' : 'USD' }),
+    ),
+  } as unknown as OrganizationService;
 
   return {
     service: new OfferService(
@@ -158,6 +165,7 @@ const buildService = (
       platformScope,
       dataSource as never,
       tenantContext,
+      organizations,
     ),
     manager,
     dataSource,
@@ -194,6 +202,38 @@ describe('OfferService', () => {
         createdByUserId: 'user-hr',
       },
     });
+  });
+
+  it('makes the offer in the employer’s currency without asking for one', async () => {
+    const tethrHire = buildService({ posting: { sourceOrganizationId: TETHR } });
+    const tethrOffer = await tethrHire.service.createOffer({
+      applicationId: 'application-1',
+      baseSalary: 60000,
+      startDate: '2026-12-31',
+    });
+    expect(tethrOffer.offer.salaryCurrency).toBe('PKR');
+
+    const clientHire = buildService();
+    const clientOffer = await clientHire.service.createOffer({
+      applicationId: 'application-1',
+      baseSalary: 1000,
+      startDate: '2026-12-31',
+    });
+    expect(clientOffer.offer.salaryCurrency).toBe('USD');
+  });
+
+  it('refuses a currency that is not the employer’s', async () => {
+    const { service, publisher } = buildService({ posting: { sourceOrganizationId: TETHR } });
+
+    await expect(
+      service.createOffer({
+        applicationId: 'application-1',
+        baseSalary: 1000,
+        salaryCurrency: 'USD',
+        startDate: '2026-12-31',
+      }),
+    ).rejects.toThrow('Offers for this employer are made in PKR');
+    expect(publisher.publishWithin).not.toHaveBeenCalled();
   });
 
   it('refuses a second active offer for the same application', async () => {

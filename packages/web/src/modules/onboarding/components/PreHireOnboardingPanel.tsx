@@ -72,8 +72,6 @@ type HrCase = PreHireOnboarding & {
   readonly documentsFolderUrl: string | null;
   readonly inviteUrl: string | null;
   readonly automationReady: boolean;
-  readonly monthlySalaryUsd: number | null;
-  readonly monthlySalaryPkr: number | null;
   readonly inviteEmailAvailable: boolean;
   readonly runs: readonly Run[];
 };
@@ -173,10 +171,8 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
   const [markContractSent, { loading: markingSent }] = useMutation(
     MARK_ONBOARDING_CONTRACT_SENT_MUTATION,
   );
-  const [salaryDraft, setSalaryDraft] = useState<{
-    readonly usd: string;
-    readonly pkr: string;
-  } | null>(null);
+  // The monthly salary being edited, in the offer's currency (the employer's).
+  const [salaryDraft, setSalaryDraft] = useState<string | null>(null);
   const [folderDraft, setFolderDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -238,7 +234,8 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
   const name = firstName(onboarding.candidateName);
   const closed = onboarding.status === 'declined' || onboarding.status === 'deactivated';
   const expired = offerExpired(onboarding);
-  const salariesSet = Boolean(onboarding.monthlySalaryUsd && onboarding.monthlySalaryPkr);
+  // Only the offer's own currency is needed: the automation works out the other.
+  const salariesSet = onboarding.monthlySalary > 0;
   const lastRun = (step: OnboardingAutomationStep): Run | null =>
     onboarding.runs.find((run) => run.step === step) ?? null;
   const offerRun = lastRun('offer');
@@ -337,13 +334,7 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
       async () => {
         if (!salaryDraft) return false;
         await setSalaries({
-          variables: {
-            input: {
-              offerId,
-              monthlySalaryUsd: Number(salaryDraft.usd),
-              monthlySalaryPkr: Number(salaryDraft.pkr),
-            },
-          },
+          variables: { input: { offerId, monthlySalary: Number(salaryDraft) } },
         });
         setSalaryDraft(null);
         return true;
@@ -671,7 +662,7 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
         body: !onboarding.automationReady
           ? 'The workflow is not connected yet (Settings → Automations). Until then, make them by hand and put them in their Drive folder.'
           : !salariesSet
-            ? 'Add the monthly salary in USD and PKR below first. The letters print both.'
+            ? 'Add the monthly salary below first. The letters print it.'
             : contractRun?.status === 'failed'
               ? `${contractRun.message ?? 'No reason given.'} Fix that, then try again.`
               : `${name}’s details are in. The documents are made automatically; if they have not started, make them here. They go to Slack for review, not to ${name}.`,
@@ -1001,8 +992,8 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
               {salaryDraft === null ? (
                 <span className={salariesSet ? 'onb-muted' : 'onb-muted is-problem'}>
                   {salariesSet
-                    ? `${formatMoney(onboarding.monthlySalaryUsd ?? 0, 'USD')} · ${formatMoney(onboarding.monthlySalaryPkr ?? 0, 'PKR')}`
-                    : 'Missing. The letters need it in USD and PKR.'}
+                    ? formatMoney(onboarding.monthlySalary, onboarding.salaryCurrency)
+                    : 'Missing. The letters print it.'}
                 </span>
               ) : null}
             </div>
@@ -1011,18 +1002,7 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
                 aria-label="Edit the monthly salary"
                 className="icon-button"
                 type="button"
-                onClick={() =>
-                  setSalaryDraft({
-                    usd:
-                      onboarding.monthlySalaryUsd === null
-                        ? ''
-                        : String(onboarding.monthlySalaryUsd),
-                    pkr:
-                      onboarding.monthlySalaryPkr === null
-                        ? ''
-                        : String(onboarding.monthlySalaryPkr),
-                  })
-                }
+                onClick={() => setSalaryDraft(salariesSet ? String(onboarding.monthlySalary) : '')}
               >
                 <IconPencil
                   aria-hidden="true"
@@ -1035,34 +1015,21 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
           {salaryDraft !== null ? (
             <div className="onb-inline-edit">
               <label className="onb-money">
-                <span>USD</span>
+                <span>{onboarding.salaryCurrency}</span>
                 <input
+                  aria-label={`Monthly salary in ${onboarding.salaryCurrency}`}
                   autoComplete="off"
                   inputMode="decimal"
                   min={1}
-                  name="monthly-salary-usd"
+                  name="monthly-salary"
                   type="number"
-                  value={salaryDraft.usd}
-                  onChange={(event) => setSalaryDraft({ ...salaryDraft, usd: event.target.value })}
-                />
-              </label>
-              <label className="onb-money">
-                <span>PKR</span>
-                <input
-                  autoComplete="off"
-                  inputMode="decimal"
-                  min={1}
-                  name="monthly-salary-pkr"
-                  type="number"
-                  value={salaryDraft.pkr}
-                  onChange={(event) => setSalaryDraft({ ...salaryDraft, pkr: event.target.value })}
+                  value={salaryDraft}
+                  onChange={(event) => setSalaryDraft(event.target.value)}
                 />
               </label>
               <button
                 className="button button-primary"
-                disabled={
-                  savingSalaries || !(Number(salaryDraft.usd) > 0) || !(Number(salaryDraft.pkr) > 0)
-                }
+                disabled={savingSalaries || !(Number(salaryDraft) > 0)}
                 type="button"
                 onClick={saveSalaries}
               >

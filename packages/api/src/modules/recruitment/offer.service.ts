@@ -21,6 +21,7 @@ import { TenantContextService } from '../../core/tenancy/tenant-context.service'
 import { TenantScopedRepository } from '../../core/tenancy/tenant-scoped.repository';
 import { AssignmentService } from '../assignment/assignment.service';
 import { EmployeeService } from '../employee/employee.service';
+import { OrganizationService } from '../organization/organization.service';
 import { PositionService } from '../position/position.service';
 
 import {
@@ -39,7 +40,9 @@ import { RecruitmentService } from './recruitment.service';
 export type CreateOfferData = {
   readonly applicationId: string;
   readonly baseSalary: number;
-  readonly salaryCurrency: string;
+  // Optional: an offer is made in its employer's currency. When sent, it must
+  // match that currency (an old page still offering a choice is refused).
+  readonly salaryCurrency?: string | null;
   readonly startDate: string;
   readonly probationDays?: number | null;
   readonly noticePeriodDays?: number | null;
@@ -60,6 +63,13 @@ export type OfferRecord = {
 
 export type AcceptedOffer = OfferRecord & { readonly employeeId: string };
 
+// The currency an employer's offers are made in: the workspace's default
+// currency (PKR for Tethr, USD for client workspaces). USD when it is unset.
+export const offerCurrencyOf = (defaultCurrency: string | null | undefined): string => {
+  const code = defaultCurrency?.trim().toUpperCase() ?? '';
+  return /^[A-Z]{3}$/.test(code) ? code : 'USD';
+};
+
 // Offers and the hire. Acceptance creates the employee through the existing
 // EmployeeService — but in the CLIENT's workspace (the posting's source), which
 // is exactly the deliberate cross-tenant write the platform scope exists for.
@@ -79,12 +89,40 @@ export class OfferService {
     private readonly platformScope: PlatformScopeService,
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly tenantContext: TenantContextService,
+    private readonly organizations: OrganizationService,
   ) {}
+
+  // Each employer's offer currency, by organization ID. HR does not pick it:
+  // Tethr hires are paid in PKR and client placements in USD, as each
+  // workspace's default currency says.
+  async offerCurrenciesFor(employerIds: readonly string[]): Promise<Map<string, string>> {
+    const entries = await Promise.all(
+      [...new Set(employerIds)].map(async (id) => {
+        const employer = await this.organizations.getById(toId<OrganizationId>(id));
+        return [id, offerCurrencyOf(employer?.defaultCurrency)] as const;
+      }),
+    );
+    return new Map(entries);
+  }
 
   async createOffer(input: CreateOfferData): Promise<OfferRecord> {
     const application = await this.applications.findById(input.applicationId);
     if (!application) {
       throw new NotFoundError('Application not found', { id: input.applicationId });
+    }
+    const posting = await this.postings.findById(application.jobPostingId);
+    if (!posting) {
+      throw new NotFoundError('Job posting not found', { id: application.jobPostingId });
+    }
+    const salaryCurrency =
+      (await this.offerCurrenciesFor([posting.sourceOrganizationId])).get(
+        posting.sourceOrganizationId,
+      ) ?? 'USD';
+    const askedCurrency = input.salaryCurrency?.trim().toUpperCase();
+    if (askedCurrency && askedCurrency !== salaryCurrency) {
+      throw new ValidationFailedError(
+        `Offers for this employer are made in ${salaryCurrency}. Reload the page and enter the monthly salary in ${salaryCurrency}.`,
+      );
     }
     const existing = await this.offers.find({ where: { applicationId: input.applicationId } });
     if (existing.some((offer) => offer.status === 'draft' || offer.status === 'sent')) {
@@ -111,7 +149,7 @@ export class OfferService {
           organizationId,
           applicationId: input.applicationId,
           baseSalary: input.baseSalary.toFixed(2),
-          salaryCurrency: input.salaryCurrency.toUpperCase(),
+          salaryCurrency,
           startDate: input.startDate,
           probationDays: input.probationDays ?? null,
           noticePeriodDays: input.noticePeriodDays ?? null,

@@ -53,6 +53,11 @@ export class ApplicationView {
   @Field(() => String, { nullable: true })
   salaryCurrency!: string | null;
 
+  // The currency an offer for this application is made in: the employer's
+  // (PKR for Tethr, USD for client workspaces).
+  @Field({ description: "The currency an offer for this application is made in: the employer's." })
+  offerCurrency!: string;
+
   @Field(() => Float, { nullable: true })
   currentSalary!: number | null;
 

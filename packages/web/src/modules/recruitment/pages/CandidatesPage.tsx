@@ -118,6 +118,8 @@ type ApplicationRecord = {
   readonly holdReason: string | null;
   readonly expectedSalary: number | null;
   readonly salaryCurrency: string | null;
+  // The employer's currency, which the offer is made in.
+  readonly offerCurrency: string;
   readonly currentTitle: string | null;
   readonly yearsExperience: number | null;
   readonly location: string | null;
@@ -1038,6 +1040,7 @@ export const CandidatesPage = () => {
                             offer.status === 'accepted'),
                       ) ? null : offerFormFor === application.id ? (
                         <OfferForm
+                          currency={application.offerCurrency}
                           idPrefix={application.id}
                           submitting={creatingOffer}
                           onCancel={() => setOfferFormFor(null)}

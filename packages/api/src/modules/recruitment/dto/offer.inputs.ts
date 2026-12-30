@@ -35,16 +35,22 @@ export class CreateOfferInput {
   @IsUUID()
   applicationId!: string;
 
-  @Field(() => Float, { description: 'Monthly base salary, in salaryCurrency.' })
+  @Field(() => Float, { description: "Monthly base salary, in the employer's currency." })
   @IsNumber()
   @Min(1)
   baseSalary!: number;
 
-  @Field()
+  // Optional and normally left out: the offer is made in the employer's
+  // currency (the application's offerCurrency). When sent it must match it.
+  @Field(() => String, {
+    nullable: true,
+    description: "Optional. Must match the employer's currency (the application's offerCurrency).",
+  })
+  @IsOptional()
   @IsString()
   @MaxLength(3)
   @Matches(/^[A-Za-z]{3}$/, { message: 'salaryCurrency must be a 3-letter ISO code' })
-  salaryCurrency!: string;
+  salaryCurrency?: string | null;
 
   @Field()
   @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'startDate must be an ISO date (YYYY-MM-DD)' })

@@ -57,7 +57,9 @@ export type PayloadSource = {
     readonly personalEmail: string;
     readonly jobTitle: string;
     readonly employerName: string;
-    // The offer's currency; both monthly amounts are always sent.
+    // The offer's currency (the employer's: PKR for Tethr, USD for clients).
+    // Its monthly figure is always set; the other currency's figure only when
+    // HR stated one, otherwise the workflow works it out.
     readonly salaryCurrency: string;
     readonly monthlySalaryUsd: string | null;
     readonly monthlySalaryPkr: string | null;
@@ -131,7 +133,9 @@ const buildCommon = (source: PayloadSource) => {
     offer: {
       jobTitle: onboarding.jobTitle,
       employmentType: EMPLOYMENT_TYPE_LABEL[onboarding.employmentBasis],
-      // Monthly, in both currencies; `currency` is the one the offer was made in.
+      // Monthly. `currency` is the one the offer was made in (the employer's),
+      // and its figure is always set. The other figure is null unless HR
+      // stated it: the workflow works it out.
       currency: onboarding.salaryCurrency.toUpperCase(),
       monthlySalaryUsd: moneyOrNull(onboarding.monthlySalaryUsd),
       monthlySalaryPkr: moneyOrNull(onboarding.monthlySalaryPkr),

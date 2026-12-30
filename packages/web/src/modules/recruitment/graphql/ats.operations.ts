@@ -52,6 +52,7 @@ export const CANDIDATE_DETAIL_QUERY = gql`
         holdReason
         expectedSalary
         salaryCurrency
+        offerCurrency
         currentTitle
         yearsExperience
         location

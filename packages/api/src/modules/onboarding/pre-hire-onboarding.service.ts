@@ -294,8 +294,40 @@ export class PreHireOnboardingService {
     });
   }
 
-  // The two monthly salaries the workflow needs ("Salary (USD)" / "Salary
-  // (PKR)"). HR fills or corrects them here before running a step.
+  // The monthly salary the letters print, in the offer's currency (the
+  // employer's: PKR for Tethr, USD for clients). HR corrects it here before
+  // running a step. The other currency's figure is cleared, so a stale one
+  // never reaches the letters: the workflow works it out.
+  async setMonthlySalary(offerId: string, monthlySalary: number): Promise<OnboardingCase> {
+    return this.inEmployer(offerId, 'set the salary of a hire', async (onboarding) => {
+      if (!(monthlySalary > 0)) {
+        throw new ValidationFailedError('The monthly salary must be more than zero.');
+      }
+      const before = {
+        monthly: onboarding.monthlySalary,
+        usd: onboarding.monthlySalaryUsd,
+        pkr: onboarding.monthlySalaryPkr,
+      };
+      const amount = monthlySalary.toFixed(2);
+      onboarding.monthlySalary = amount;
+      Object.assign(onboarding, monthlySalaries(amount, onboarding.salaryCurrency, null));
+      const saved = await this.cases.save(onboarding);
+      await this.audit.record({
+        action: 'setSalaries',
+        resourceType: 'onboarding_case',
+        resourceId: saved.id,
+        before,
+        after: {
+          monthly: saved.monthlySalary,
+          usd: saved.monthlySalaryUsd,
+          pkr: saved.monthlySalaryPkr,
+        },
+      });
+      return saved;
+    });
+  }
+
+  // Both monthly salaries at once, as older pages send them.
   async setSalaries(
     offerId: string,
     monthlySalaryUsd: number,

@@ -102,15 +102,26 @@ export class SetOnboardingSalariesInput {
   @IsUUID()
   offerId!: string;
 
-  @Field(() => Float)
+  // The monthly salary in the offer's currency (the employer's). The other
+  // currency's figure is cleared: the workflow works it out.
+  @Field(() => Float, { nullable: true })
+  @IsOptional()
   @IsNumber()
   @Min(1)
-  monthlySalaryUsd!: number;
+  monthlySalary?: number | null;
 
-  @Field(() => Float)
+  // Older pages send both figures instead; still accepted together.
+  @Field(() => Float, { nullable: true })
+  @IsOptional()
   @IsNumber()
   @Min(1)
-  monthlySalaryPkr!: number;
+  monthlySalaryUsd?: number | null;
+
+  @Field(() => Float, { nullable: true })
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  monthlySalaryPkr?: number | null;
 }
 
 @InputType()

@@ -14,7 +14,11 @@ import {
   STEP_LABELS,
   type PayloadSource,
 } from './onboarding-automation.contract';
-import { applyDocuments, stepBlocker } from './onboarding-automation.service';
+import {
+  applyDocuments,
+  holdsSeveralAddresses,
+  stepBlocker,
+} from './onboarding-automation.service';
 import { monthlySalaries } from './pre-hire-onboarding.service';
 
 const SECRET = 's'.repeat(40);
@@ -105,7 +109,7 @@ describe('onboarding automation contract', () => {
           ...source().onboarding,
           salaryCurrency: 'USD',
           monthlySalaryUsd: '1000.00',
-          monthlySalaryPkr: '280000.00',
+          monthlySalaryPkr: null,
           employmentBasis: 'partTime',
           partTimeStartDate: '2026-12-01',
           partTimeEndDate: '2027-02-28',
@@ -121,8 +125,9 @@ describe('onboarding automation contract', () => {
       offer: {
         employmentType: 'Part-Time',
         currency: 'USD',
+        // One currency only: the workflow works out the PKR figure.
         monthlySalaryUsd: 1000,
-        monthlySalaryPkr: 280_000,
+        monthlySalaryPkr: null,
         partTimeStartDate: '2026-12-01',
         partTimeEndDate: '2027-02-28',
       },
@@ -263,6 +268,13 @@ describe('onboarding automation contract', () => {
     });
   });
 
+  it('refuses a webhook URL with a second address pasted onto it', () => {
+    const one = 'https://n8n.example.com/webhook/8a6b7b0e-6f6b-4f1e-9a51-3f4f0c2d1e11';
+    expect(holdsSeveralAddresses(one)).toBe(false);
+    expect(holdsSeveralAddresses(`${one}${one}`)).toBe(true);
+    expect(holdsSeveralAddresses(`${one} ${one}`)).toBe(true);
+  });
+
   describe('stops a step the workflow could not finish', () => {
     const KEYS = { 'org-client': 'workflow-client', 'org-tethr': 'workflow-tethr' };
     const hire = (overrides: Partial<OnboardingCase> = {}) =>
@@ -273,8 +285,7 @@ describe('onboarding automation contract', () => {
         employmentBasis: 'fullTime',
         partTimeStartDate: null,
         partTimeEndDate: null,
-        monthlySalaryUsd: '1000.00',
-        monthlySalaryPkr: '280000.00',
+        monthlySalary: '1000.00',
         documentsFolderUrl: 'https://drive.example.com/f',
         ...overrides,
       }) as OnboardingCase;
@@ -288,10 +299,18 @@ describe('onboarding automation contract', () => {
       expect(stepBlocker(hire(), 'offer', {})).toMatch(/not linked to a workflow client/);
     });
 
-    it('needs both currencies', () => {
-      expect(stepBlocker(hire({ monthlySalaryPkr: null }), 'offer', KEYS)).toMatch(
-        /both USD and PKR/,
+    it('needs the monthly salary in the offer currency only', () => {
+      expect(stepBlocker(hire({ monthlySalary: '0.00' }), 'offer', KEYS)).toMatch(
+        /Add the monthly salary first/,
       );
+      // No USD/PKR pair is asked for: the workflow works out the other figure.
+      expect(
+        stepBlocker(
+          { ...hire(), monthlySalaryUsd: null, monthlySalaryPkr: null } as OnboardingCase,
+          'contract',
+          KEYS,
+        ),
+      ).toBeNull();
     });
 
     it('has no client-side intern contract', () => {

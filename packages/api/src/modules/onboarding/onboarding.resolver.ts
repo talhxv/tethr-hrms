@@ -2,6 +2,7 @@ import { toId, type OnboardingAutomationStep, type UserId } from '@hrms/shared';
 import { UseGuards } from '@nestjs/common';
 import { Args, ID, Mutation, Query, Resolver } from '@nestjs/graphql';
 
+import { ValidationFailedError } from '../../common/errors';
 import { AuthService } from '../../core/auth/auth.service';
 import { AuthPayload } from '../../core/auth/dto/auth-payload.output';
 import { toCurrentUserView } from '../../core/auth/dto/current-user.output';
@@ -113,6 +114,13 @@ export class OnboardingResolver {
   @UseGuards(PermissionsGuard)
   @RequirePermissions(PERMISSIONS.candidateManage)
   async setOnboardingSalaries(@Args('input') input: SetOnboardingSalariesInput): Promise<boolean> {
+    if (input.monthlySalary != null) {
+      await this.onboarding.setMonthlySalary(input.offerId, input.monthlySalary);
+      return true;
+    }
+    if (input.monthlySalaryUsd == null || input.monthlySalaryPkr == null) {
+      throw new ValidationFailedError('Add the monthly salary.');
+    }
     await this.onboarding.setSalaries(input.offerId, input.monthlySalaryUsd, input.monthlySalaryPkr);
     return true;
   }

@@ -36,7 +36,7 @@ export class OfferResolver {
     const record = await this.offerService.createOffer({
       applicationId: input.applicationId,
       baseSalary: input.baseSalary,
-      salaryCurrency: input.salaryCurrency,
+      salaryCurrency: input.salaryCurrency ?? null,
       startDate: input.startDate,
       probationDays: input.probationDays ?? null,
       noticePeriodDays: input.noticePeriodDays ?? null,

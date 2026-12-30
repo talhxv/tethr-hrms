@@ -40,6 +40,7 @@ import type { Application } from './entities/application.entity';
 import type { Candidate } from './entities/candidate.entity';
 import type { CvParse } from './entities/cv-parse.entity';
 import type { JobPosting } from './entities/job-posting.entity';
+import { OfferService } from './offer.service';
 
 // The parse seam is a provider call that has not landed; when it does, the rows
 // will carry `parsed`/`failed` and this view already passes them through.
@@ -65,6 +66,7 @@ export class AtsResolver {
     private readonly ats: AtsService,
     private readonly formTokens: FormTokenService,
     private readonly deletion: CandidateDeletionService,
+    private readonly offers: OfferService,
   ) {}
 
   // Before "Delete candidate": where each of their hires stands, so HR is told
@@ -376,14 +378,18 @@ export class AtsResolver {
       ),
       this.ats.cvParseByCandidateIds(applications.map((application) => application.candidateId)),
     ]);
+    const offerCurrencies = await this.offers.offerCurrenciesFor(
+      [...postingsById.values()].map((posting) => posting.sourceOrganizationId),
+    );
     const views: ApplicationView[] = [];
     for (const application of applications) {
+      const posting = postingsById.get(application.jobPostingId);
       views.push({
         id: application.id,
         candidateId: application.candidateId,
         candidateName: candidatesById.get(application.candidateId)?.fullName ?? 'Unknown candidate',
         jobPostingId: application.jobPostingId,
-        jobPostingTitle: postingsById.get(application.jobPostingId)?.title ?? 'Unknown role',
+        jobPostingTitle: posting?.title ?? 'Unknown role',
         stage: application.stage,
         outcome: application.outcome,
         onHold: application.onHold,
@@ -391,6 +397,7 @@ export class AtsResolver {
         expectedSalary:
           application.expectedSalary === null ? null : Number(application.expectedSalary),
         salaryCurrency: application.salaryCurrency,
+        offerCurrency: (posting && offerCurrencies.get(posting.sourceOrganizationId)) ?? 'USD',
         currentSalary: application.currentSalary === null ? null : Number(application.currentSalary),
         currentTitle: application.currentTitle,
         yearsExperience: application.yearsExperience,
