@@ -557,7 +557,9 @@ describe('InvoiceService.setMember', () => {
   it('rejects a membership whose range overlaps an existing one (finding 3)', async () => {
     const { service, mocks } = buildService();
     // A closed historical row that still covers today, plus the open row that
-    // will be closed by this call.
+    // will be closed by this call. Its end is a month from today, so the test
+    // does not depend on the year it runs in.
+    const monthAhead = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
     mocks.members.find = jest.fn(async () => [
       memberFixture(),
       {
@@ -568,7 +570,7 @@ describe('InvoiceService.setMember', () => {
         monthlyRate: '800.00',
         rateCurrency: 'USD',
         validFrom: '2026-01-01',
-        validTo: '2026-12-31',
+        validTo: monthAhead,
       } as unknown as BillingGroupMember,
     ]);
 
