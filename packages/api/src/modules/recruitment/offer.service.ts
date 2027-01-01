@@ -14,6 +14,8 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, type EntityManager, type FindOptionsWhere } from 'typeorm';
 
 import { ConflictError, NotFoundError, ValidationFailedError } from '../../common/errors';
+import { AuthService } from '../../core/auth/auth.service';
+import { AuthorizationService } from '../../core/authz/authz.service';
 import { PERMISSIONS } from '../../core/authz/permissions';
 import { DomainEventPublisher } from '../../core/events/domain-event-publisher.service';
 import { PlatformScopeService } from '../../core/tenancy/platform-scope.service';
@@ -90,6 +92,8 @@ export class OfferService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly tenantContext: TenantContextService,
     private readonly organizations: OrganizationService,
+    private readonly auth: AuthService,
+    private readonly authorization: AuthorizationService,
   ) {}
 
   // Each employer's offer currency, by organization ID. HR does not pick it:
@@ -103,6 +107,42 @@ export class OfferService {
       }),
     );
     return new Map(entries);
+  }
+
+  // Whether the new hire's portal can sign them in with this email. The
+  // portal login is the employer workspace's login for the email, so one that
+  // already belongs to an employee there (current, or former with the login
+  // switched off) cannot be it, and neither can a staff login that was
+  // switched off: the offer would carry no portal link. (A portal login
+  // switched off with an earlier offer is switched back on for this one.)
+  // Returns what to tell HR, or null when the email is free. Onboarding asks
+  // the same before it drafts an offer. Callers have passed the operator
+  // guard; this only reads.
+  async portalEmailConflict(email: string, employerId: OrganizationId): Promise<string | null> {
+    return this.tenantContext.run(
+      { organizationId: employerId, userId: this.tenantContext.getUserId() },
+      async () => {
+        const login = await this.auth.findUserByEmail(email);
+        if (!login) return null;
+        if (!login.employeeId && login.status !== 'disabled') return null;
+        const employer = await this.organizations.getById(employerId);
+        const employerName = employer?.displayName ?? employer?.legalName ?? 'this employer';
+        if (!login.employeeId) {
+          const portalOnly = await this.authorization.holdsOnlySystemRole(
+            toId<UserId>(login.id),
+            'preHire',
+          );
+          return portalOnly
+            ? null
+            : `This email belongs to a staff login at ${employerName} that is switched off, so the offer can’t get a portal link. Use a different email for this candidate.`;
+        }
+        const employee = await this.employees.getById(login.employeeId).catch(() => null);
+        const number = employee?.employeeNumber;
+        return login.status === 'disabled'
+          ? `This email belongs to ${number ? `former employee ${number}` : 'a former employee'} at ${employerName}, whose login is switched off, so the offer can’t get a portal link. Use a different email for this candidate.`
+          : `This email already signs in to ${employerName} as ${number ? `employee ${number}` : 'an employee'}, so the offer can’t get a portal link. Use a different email for this candidate.`;
+      },
+    );
   }
 
   async createOffer(input: CreateOfferData): Promise<OfferRecord> {
@@ -142,6 +182,18 @@ export class OfferService {
     if (!createdByUserId) {
       throw new ValidationFailedError('A signed-in member of staff must create the offer.');
     }
+    // Refused here, before the offer exists, so no Gmail draft goes out
+    // without its portal link and there is nothing to withdraw afterwards.
+    const candidate = await this.candidates.findById(application.candidateId);
+    if (!candidate) {
+      throw new NotFoundError('Candidate not found', { id: application.candidateId });
+    }
+    const employerId = toId<OrganizationId>(posting.sourceOrganizationId);
+    if (employerId !== this.tenantContext.getOrganizationId()) {
+      await this.platformScope.assertOperator(PERMISSIONS.candidateManage);
+    }
+    const emailTaken = await this.portalEmailConflict(candidate.email, employerId);
+    if (emailTaken) throw new ValidationFailedError(emailTaken);
     const organizationId = this.tenantContext.getOrganizationId();
     const offer = await this.dataSource.transaction(async (manager) => {
       const saved = await manager.save(

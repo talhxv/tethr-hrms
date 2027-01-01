@@ -515,6 +515,20 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
           body: offerRun.message ?? 'Check Settings → Automations, then retry the offer draft.',
         };
       }
+      // A draft made while the email had no portal login (before the HRMS
+      // refused those) was written without the link, so it must not be sent.
+      // (An expired draft has no link either; that is a different problem.)
+      if (
+        offerRun?.status === 'succeeded' &&
+        !onboarding.inviteUrl &&
+        new Date(onboarding.offerValidUntil).getTime() > Date.now()
+      ) {
+        return {
+          tone: 'problem',
+          title: 'This draft has no portal link',
+          body: 'The email already belongs to an employee login, so the portal can’t sign them in. Don’t send the draft: delete it in Gmail, withdraw this offer, and make a new one with a different email.',
+        };
+      }
       if (offerRun?.status === 'succeeded') {
         return {
           tone: 'action',

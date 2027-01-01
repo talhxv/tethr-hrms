@@ -76,3 +76,17 @@ describe('AuthService password recovery', () => {
     expect(user.mustChangePassword).toBe(true);
   });
 });
+
+describe('AuthService.reopenUser', () => {
+  it('switches a disabled login back on as invited, and leaves others alone', async () => {
+    const off = makeUser({ status: 'disabled' });
+    const { service } = await setup(off);
+    await expect(service.reopenUser(off.id as never)).resolves.toMatchObject({ status: 'invited' });
+
+    const on = makeUser({ status: 'active' });
+    const second = await setup(on);
+    await expect(second.service.reopenUser(on.id as never)).resolves.toMatchObject({
+      status: 'active',
+    });
+  });
+});

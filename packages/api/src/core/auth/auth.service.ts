@@ -138,6 +138,16 @@ export class AuthService {
     return this.users.save(user);
   }
 
+  // Switch a login back on as invited, for a new invite link. The caller
+  // decides the login may sign in again (a new hire's portal login switched
+  // off with an earlier offer). Idempotent.
+  async reopenUser(userId: UserId): Promise<User> {
+    const user = await this.getUserById(userId);
+    if (user.status !== 'disabled') return user;
+    user.status = 'invited';
+    return this.users.save(user);
+  }
+
   // Removes a login from the current workspace for good. Only for a login that
   // holds no role here any more (a pre-hire portal login whose candidate was
   // deleted); the caller checks that. Idempotent.

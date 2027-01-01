@@ -183,6 +183,18 @@ export class AuthorizationService {
     return (await this.assignments.count({ where: { organizationId, userId } })) > 0;
   }
 
+  // Whether this system role is the only role the login holds in the current
+  // workspace (true when it holds none at all). Read fresh, not from the cache.
+  async holdsOnlySystemRole(userId: UserId, roleKey: SystemRoleKey): Promise<boolean> {
+    const organizationId = this.tenantContext.getOrganizationId();
+    const assignments = await this.assignments.find({ where: { organizationId, userId } });
+    if (assignments.length === 0) return true;
+    const roles = await this.roles.find({
+      where: { organizationId, id: In(assignments.map((assignment) => assignment.roleId)) },
+    });
+    return roles.every((role) => role.key === roleKey);
+  }
+
   async replaceSystemRole(userId: UserId, roleKey: SystemRoleKey): Promise<void> {
     const organizationId = this.tenantContext.getOrganizationId();
     const role = await this.ensureSystemRole(organizationId, roleKey);

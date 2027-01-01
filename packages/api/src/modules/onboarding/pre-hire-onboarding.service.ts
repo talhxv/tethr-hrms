@@ -185,9 +185,12 @@ export class PreHireOnboardingService {
         // With the workflow connected it makes the offer letter and saves the
         // email as a Gmail draft for HR to review and send. If something the
         // workflow needs is missing, the step is recorded as blocked with the
-        // reason instead of being sent to stop half-way.
+        // reason instead of being sent to stop half-way. That includes a case
+        // with no portal login: its draft would carry no portal link.
         if (await this.automation.isReadyFor(hiringOrganizationId)) {
-          const blocker = await this.automation.workflowBlocker(login, 'offer');
+          const blocker = login.userId
+            ? await this.automation.workflowBlocker(login, 'offer')
+            : await this.noPortalLoginReason(login);
           if (blocker) {
             await this.automation.recordBlockedRun(login, 'offer', sentByUserId, blocker);
           } else {
@@ -928,6 +931,14 @@ export class PreHireOnboardingService {
           'The offer has expired. Extend it first, then send it again.',
         );
       }
+      // The letter carries the portal link. A case opened while its email was
+      // taken gets its login now if the email has been freed since.
+      if (!onboarding.userId) {
+        const prepared = await this.preparePortalLogin(onboarding);
+        if (!prepared.userId) {
+          throw new ValidationFailedError(await this.noPortalLoginReason(onboarding));
+        }
+      }
       return;
     }
     if (onboarding.status !== 'accepted' || !onboarding.employeeId) {
@@ -1009,19 +1020,29 @@ export class PreHireOnboardingService {
   }
 
   // The restricted portal login for the case. An email already tied to an
-  // employee gets no second, more-privileged login; HR records their answer
-  // from the offer instead.
+  // employee, or to a staff login that was switched off, gets none: the offer
+  // is refused or its step blocked, with the reason, instead.
   private async preparePortalLogin(onboarding: OnboardingCase): Promise<OnboardingCase> {
     const user = await this.ensurePreHireLogin(onboarding.personalEmail);
     if (user) {
       await this.authorization.assignSystemRole(toId<UserId>(user.id), 'preHire');
     } else {
       this.logger.warn(
-        `Offer ${onboarding.offerId}: ${onboarding.personalEmail} already has an employee login, so no portal login was made.`,
+        `Offer ${onboarding.offerId}: the email already has a login that cannot be a portal login, so none was made.`,
       );
     }
     onboarding.userId = user ? toId<UserId>(user.id) : null;
     return this.cases.save(onboarding);
+  }
+
+  // Why the case has no portal login, in HR's words (recruitment checks the
+  // same before it makes an offer).
+  private async noPortalLoginReason(onboarding: OnboardingCase): Promise<string> {
+    const taken = await this.offers.portalEmailConflict(
+      onboarding.personalEmail,
+      toId<OrganizationId>(onboarding.organizationId),
+    );
+    return taken ?? 'No portal login could be made for this email, so the offer can’t get a portal link.';
   }
 
   // The candidate opened the offer email's portal link before HR clicked Mark
@@ -1062,7 +1083,15 @@ export class PreHireOnboardingService {
       if (existing.employeeId) {
         return null;
       }
-      return existing;
+      if (existing.status !== 'disabled') return existing;
+      // Switched off with an earlier offer to this email (withdrawn or
+      // declined): this offer's link opens it again. A login holding any other
+      // role was switched off for another reason and stays off.
+      const portalOnly = await this.authorization.holdsOnlySystemRole(
+        toId<UserId>(existing.id),
+        'preHire',
+      );
+      return portalOnly ? this.auth.reopenUser(toId<UserId>(existing.id)) : null;
     }
     return this.auth.createUser({ email, password: placeholderPassword(), status: 'invited' });
   }

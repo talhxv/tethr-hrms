@@ -1,5 +1,7 @@
 import { toId, type OrganizationId, type UserId } from '@hrms/shared';
 
+import type { AuthService } from '../../core/auth/auth.service';
+import type { AuthorizationService } from '../../core/authz/authz.service';
 import type { DomainEventPublisher } from '../../core/events/domain-event-publisher.service';
 import type { PlatformScopeService } from '../../core/tenancy/platform-scope.service';
 import type { TenantContextService } from '../../core/tenancy/tenant-context.service';
@@ -27,6 +29,10 @@ const buildService = (
     offers?: Partial<Offer>[];
     offer?: Partial<Offer>;
     posting?: Partial<JobPosting>;
+    // The employer workspace's login for the candidate's email, if any.
+    login?: { employeeId: string | null; status: string } | null;
+    // Whether that login holds nothing but the new hire portal role.
+    portalOnly?: boolean;
   } = {},
 ) => {
   const offer = {
@@ -119,6 +125,7 @@ const buildService = (
   } as unknown as TenantScopedRepository<JobPosting>;
   const employees = {
     create: jest.fn().mockResolvedValue({ id: 'employee-1' }),
+    getById: jest.fn().mockResolvedValue({ id: 'employee-9', employeeNumber: 'TE-TET-0008' }),
   } as unknown as EmployeeService;
   const positions = {
     ensureByTitle: jest.fn().mockResolvedValue({ id: 'position-1', status: 'open' }),
@@ -143,13 +150,26 @@ const buildService = (
   const tenantContext = {
     getOrganizationId: jest.fn().mockReturnValue(TETHR),
     getUserId: jest.fn().mockReturnValue('user-hr'),
+    run: jest.fn((_context: unknown, work: () => unknown) => work()),
   } as unknown as TenantContextService;
   // Each workspace's default currency: Tethr pays in PKR, clients in USD.
   const organizations = {
     getById: jest.fn((id: string) =>
-      Promise.resolve({ id, defaultCurrency: id === TETHR ? 'PKR' : 'USD' }),
+      Promise.resolve({
+        id,
+        displayName: id === TETHR ? 'Tethr' : 'Acme Robotics',
+        defaultCurrency: id === TETHR ? 'PKR' : 'USD',
+      }),
     ),
   } as unknown as OrganizationService;
+  const auth = {
+    findUserByEmail: jest
+      .fn()
+      .mockResolvedValue(options.login ? { id: 'user-existing', ...options.login } : null),
+  } as unknown as AuthService;
+  const authorization = {
+    holdsOnlySystemRole: jest.fn().mockResolvedValue(options.portalOnly ?? true),
+  } as unknown as AuthorizationService;
 
   return {
     service: new OfferService(
@@ -166,6 +186,8 @@ const buildService = (
       dataSource as never,
       tenantContext,
       organizations,
+      auth,
+      authorization,
     ),
     manager,
     dataSource,
@@ -178,6 +200,8 @@ const buildService = (
     publisher,
     recruitment,
     platformScope,
+    tenantContext,
+    auth,
   };
 };
 
@@ -234,6 +258,79 @@ describe('OfferService', () => {
       }),
     ).rejects.toThrow('Offers for this employer are made in PKR');
     expect(publisher.publishWithin).not.toHaveBeenCalled();
+  });
+
+  it('refuses an offer whose email is already a current employee’s login at the employer', async () => {
+    const { service, auth, tenantContext, platformScope, dataSource } = buildService({
+      login: { employeeId: 'employee-9', status: 'active' },
+    });
+
+    await expect(
+      service.createOffer({ applicationId: 'application-1', baseSalary: 1000, startDate: '2026-12-31' }),
+    ).rejects.toThrow(
+      'This email already signs in to Acme Robotics as employee TE-TET-0008, so the offer can’t get a portal link. Use a different email for this candidate.',
+    );
+    // Looked up in the employer's workspace, after the operator guard.
+    expect(platformScope.assertOperator).toHaveBeenCalled();
+    expect(tenantContext.run).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationId: CLIENT }),
+      expect.any(Function),
+    );
+    expect(auth.findUserByEmail).toHaveBeenCalledWith('grace@example.com');
+    // No offer, so no Gmail draft and nothing to withdraw.
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses an offer whose email still belongs to a former employee’s switched-off login', async () => {
+    const { service, publisher } = buildService({
+      posting: { sourceOrganizationId: TETHR },
+      login: { employeeId: 'employee-9', status: 'disabled' },
+    });
+
+    await expect(
+      service.createOffer({ applicationId: 'application-1', baseSalary: 60000, startDate: '2026-12-31' }),
+    ).rejects.toThrow(
+      'This email belongs to former employee TE-TET-0008 at Tethr, whose login is switched off, so the offer can’t get a portal link.',
+    );
+    expect(publisher.publishWithin).not.toHaveBeenCalled();
+  });
+
+  it('makes the offer when the email’s login is not an employee’s', async () => {
+    const { service, publisher } = buildService({
+      posting: { sourceOrganizationId: TETHR },
+      login: { employeeId: null, status: 'invited' },
+    });
+
+    await service.createOffer({ applicationId: 'application-1', baseSalary: 60000, startDate: '2026-12-31' });
+
+    expect(publisher.publishWithin).toHaveBeenCalled();
+  });
+
+  it('makes the offer when the email’s portal login was switched off with an earlier offer', async () => {
+    const { service, publisher } = buildService({
+      posting: { sourceOrganizationId: TETHR },
+      login: { employeeId: null, status: 'disabled' },
+      portalOnly: true,
+    });
+
+    await service.createOffer({ applicationId: 'application-1', baseSalary: 60000, startDate: '2026-12-31' });
+
+    expect(publisher.publishWithin).toHaveBeenCalled();
+  });
+
+  it('refuses an offer whose email is a staff login that was switched off', async () => {
+    const { service, dataSource } = buildService({
+      posting: { sourceOrganizationId: TETHR },
+      login: { employeeId: null, status: 'disabled' },
+      portalOnly: false,
+    });
+
+    await expect(
+      service.createOffer({ applicationId: 'application-1', baseSalary: 60000, startDate: '2026-12-31' }),
+    ).rejects.toThrow(
+      'This email belongs to a staff login at Tethr that is switched off, so the offer can’t get a portal link.',
+    );
+    expect(dataSource.transaction).not.toHaveBeenCalled();
   });
 
   it('refuses a second active offer for the same application', async () => {

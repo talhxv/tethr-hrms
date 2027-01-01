@@ -105,6 +105,9 @@ const build = (current: OnboardingCase | null, existingUser: Partial<User> | nul
   const disableUser = jest.fn().mockResolvedValue({});
   const auth = {
     disableUser,
+    reopenUser: jest.fn((id: string) =>
+      Promise.resolve({ id, email: 'alex@example.com', status: 'invited' }),
+    ),
     findUserByEmail: jest.fn().mockResolvedValue(existingUser),
     createUser: jest
       .fn()
@@ -119,7 +122,12 @@ const build = (current: OnboardingCase | null, existingUser: Partial<User> | nul
   } as unknown as AuthService;
   const replaceSystemRole = jest.fn().mockResolvedValue(undefined);
   const assignSystemRole = jest.fn().mockResolvedValue(undefined);
-  const authorization = { replaceSystemRole, assignSystemRole } as unknown as AuthorizationService;
+  const holdsOnlySystemRole = jest.fn().mockResolvedValue(true);
+  const authorization = {
+    replaceSystemRole,
+    assignSystemRole,
+    holdsOnlySystemRole,
+  } as unknown as AuthorizationService;
   const inviteTokens = {
     verify: jest
       .fn()
@@ -130,6 +138,7 @@ const build = (current: OnboardingCase | null, existingUser: Partial<User> | nul
   const offers = {
     getOfferRecord: jest.fn().mockResolvedValue({ posting: { sourceOrganizationId: EMPLOYER } }),
     send: jest.fn().mockResolvedValue({ offer: { status: 'sent' } }),
+    portalEmailConflict: jest.fn().mockResolvedValue(null),
   } as unknown as OfferService;
   const organizations = {
     getById: jest
@@ -182,6 +191,7 @@ const build = (current: OnboardingCase | null, existingUser: Partial<User> | nul
     disableUser,
     replaceSystemRole,
     assignSystemRole,
+    holdsOnlySystemRole,
     cases,
     offers,
     auth,
@@ -190,7 +200,7 @@ const build = (current: OnboardingCase | null, existingUser: Partial<User> | nul
 };
 
 describe('PreHireOnboardingService', () => {
-  it('prepares an offer draft without blocking when the candidate already has an employee login', async () => {
+  it('records the offer step as blocked, with the reason, when the email already has an employee login', async () => {
     const existingEmployeeLogin = {
       id: 'existing-employee-user',
       email: 'alex@example.com',
@@ -219,16 +229,24 @@ describe('PreHireOnboardingService', () => {
       },
     });
 
+    const reason =
+      'This email already signs in to Acme Robotics as employee TE-ACM-0002, so the offer can’t get a portal link. Use a different email for this candidate.';
+    (offers.portalEmailConflict as jest.Mock).mockResolvedValue(reason);
+
     const created = await service.openFromOffer('offer-1', HR);
 
     expect(created).toMatchObject({ status: 'offerDraft', userId: null, offerId: 'offer-1' });
     expect(cases.save).toHaveBeenCalledWith(expect.objectContaining({ userId: null }));
     expect(auth.createUser).not.toHaveBeenCalled();
     expect(assignSystemRole).not.toHaveBeenCalled();
-    expect(automation.requestRun).toHaveBeenCalledWith(
+    // A draft without the portal link is never asked for; HR sees why.
+    expect(offers.portalEmailConflict).toHaveBeenCalledWith('alex@example.com', EMPLOYER);
+    expect(automation.requestRun).not.toHaveBeenCalled();
+    expect(automation.recordBlockedRun).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'case-1' }),
       'offer',
       HR,
+      reason,
     );
   });
 
@@ -355,6 +373,98 @@ describe('PreHireOnboardingService', () => {
       { offerId: 'offer-1', employerOrganizationId: EMPLOYER, hiredEmployeeId: null, employeeKept: true },
     ]);
     expect(closed.cases.save).not.toHaveBeenCalled();
+  });
+
+  it('refuses to redraft an offer whose email still has no portal login, saying why', async () => {
+    const existingEmployeeLogin = {
+      id: 'existing-employee-user',
+      email: 'alex@example.com',
+      employeeId: toId<EmployeeId>('employee-existing'),
+      status: 'disabled',
+    } as const;
+    const { service, offers, automation } = build(
+      baseCase({ status: 'offerDraft', userId: null, firstSignedInAt: null }),
+      existingEmployeeLogin,
+    );
+    (offers.portalEmailConflict as jest.Mock).mockResolvedValue(
+      'This email belongs to former employee TE-ACM-0002 at Acme Robotics, whose login is switched off, so the offer can’t get a portal link. Use a different email for this candidate.',
+    );
+
+    await expect(service.runStep('offer-1', 'offer')).rejects.toThrow(
+      'This email belongs to former employee TE-ACM-0002',
+    );
+    expect(automation.requestRun).not.toHaveBeenCalled();
+  });
+
+  it('gives a draft its portal login on retry once the email is free', async () => {
+    const { service, auth, assignSystemRole, automation } = build(
+      baseCase({ status: 'offerDraft', userId: null, firstSignedInAt: null }),
+    );
+
+    await service.runStep('offer-1', 'offer');
+
+    expect(auth.createUser).toHaveBeenCalledWith(
+      expect.objectContaining({ email: 'alex@example.com', status: 'invited' }),
+    );
+    expect(assignSystemRole).toHaveBeenCalledWith(CANDIDATE, 'preHire');
+    expect(automation.requestRun).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: CANDIDATE }),
+      'offer',
+      CANDIDATE,
+    );
+  });
+
+  it('switches a portal login from an earlier, withdrawn offer back on for the new offer', async () => {
+    const switchedOff = { id: 'user-earlier', email: 'alex@example.com', employeeId: null, status: 'disabled' } as const;
+    const { service, offers, auth, assignSystemRole, holdsOnlySystemRole, automation } = build(
+      null,
+      switchedOff,
+    );
+    (offers.getOfferRecord as jest.Mock).mockResolvedValue({
+      candidate: { id: 'candidate-1', fullName: 'Alex Morgan', email: 'alex@example.com' },
+      posting: { title: 'Product Engineer', sourceOrganizationId: EMPLOYER },
+      offer: {
+        id: 'offer-1',
+        applicationId: 'application-1',
+        baseSalary: '150000.00',
+        salaryCurrency: 'PKR',
+        equivalentMonthlySalary: null,
+        startDate: '2026-12-01',
+        probationDays: 90,
+        noticePeriodDays: 30,
+        employmentBasis: 'fullTime',
+        partTimeStartDate: null,
+        partTimeEndDate: null,
+      },
+    });
+
+    const created = await service.openFromOffer('offer-1', HR);
+
+    expect(holdsOnlySystemRole).toHaveBeenCalledWith('user-earlier', 'preHire');
+    expect(auth.reopenUser).toHaveBeenCalledWith('user-earlier');
+    expect(auth.createUser).not.toHaveBeenCalled();
+    expect(assignSystemRole).toHaveBeenCalledWith('user-earlier', 'preHire');
+    expect(created).toMatchObject({ userId: 'user-earlier' });
+    expect(automation.requestRun).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'user-earlier' }),
+      'offer',
+      HR,
+    );
+  });
+
+  it('leaves a switched-off staff login off and blocks the offer step instead', async () => {
+    const staff = { id: 'user-staff', email: 'alex@example.com', employeeId: null, status: 'disabled' } as const;
+    const { service, auth, holdsOnlySystemRole, automation } = build(
+      baseCase({ status: 'offerDraft', userId: null, firstSignedInAt: null }),
+      staff,
+    );
+    holdsOnlySystemRole.mockResolvedValue(false);
+
+    await expect(service.runStep('offer-1', 'offer')).rejects.toThrow(
+      'No portal login could be made for this email',
+    );
+    expect(auth.reopenUser).not.toHaveBeenCalled();
+    expect(automation.requestRun).not.toHaveBeenCalled();
   });
 
   it('can make the offer draft again before the offer is sent', async () => {

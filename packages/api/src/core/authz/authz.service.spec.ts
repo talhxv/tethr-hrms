@@ -291,3 +291,31 @@ describe('AuthorizationService', () => {
     }
   });
 });
+
+describe('AuthorizationService.holdsOnlySystemRole', () => {
+  const build = (keys: string[]) => {
+    const roles = {
+      find: jest.fn().mockResolvedValue(keys.map((key) => role(toId<RoleId>(`role-${key}`), key, []))),
+    } as unknown as Repository<Role>;
+    const assignments = {
+      find: jest
+        .fn()
+        .mockResolvedValue(keys.map((key) => ({ userId: USER, roleId: `role-${key}` }))),
+    } as unknown as Repository<UserRoleAssignment>;
+    const tenantContext = {
+      getOrganizationId: () => ORGANIZATION,
+    } as unknown as TenantContextService;
+    return new AuthorizationService(roles, assignments, tenantContext);
+  };
+
+  it('is true for a login with only that role, or none at all', async () => {
+    await expect(build(['preHire']).holdsOnlySystemRole(USER, 'preHire')).resolves.toBe(true);
+    await expect(build([]).holdsOnlySystemRole(USER, 'preHire')).resolves.toBe(true);
+  });
+
+  it('is false once the login holds any other role', async () => {
+    await expect(
+      build(['preHire', 'tethrAdmin']).holdsOnlySystemRole(USER, 'preHire'),
+    ).resolves.toBe(false);
+  });
+});
