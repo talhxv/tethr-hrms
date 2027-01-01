@@ -68,6 +68,7 @@ export const ONBOARDING_FOR_OFFER_QUERY = gql`
       ${PRE_HIRE_FIELDS}
       offerId
       offerStatus
+      offerSentAt
       offerDraftUrl
       personalEmail
       employeeId

@@ -442,13 +442,18 @@ describe('PreHireOnboardingService', () => {
       toCaseView({
         onboarding: made,
         offerStatus: 'accepted',
+        offerSentAt: new Date('2026-12-01T09:00:00.000Z'),
         employeeNumber: null,
         runs: [],
         invite: null,
         automationReady: true,
         inviteEmailAvailable: false,
       }),
-    ).toMatchObject({ contractUrl: 'https://x.test/c', ndaUrl: 'https://x.test/n' });
+    ).toMatchObject({
+      contractUrl: 'https://x.test/c',
+      ndaUrl: 'https://x.test/n',
+      offerSentAt: '2026-12-01T09:00:00.000Z',
+    });
     const sent = { ...made, contractSentAt: new Date() } as OnboardingCase;
     expect(toPreHireView(sent)).toMatchObject({
       contractUrl: 'https://x.test/c',

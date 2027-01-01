@@ -49,6 +49,9 @@ export type DocumentKind = 'offerLetter' | 'contract' | 'nda' | 'salaryLetter' |
 export type HrOnboardingView = {
   readonly onboarding: OnboardingCase;
   readonly offerStatus: 'draft' | 'sent' | 'accepted' | 'declined' | 'withdrawn';
+  // When the offer went out, or null if it never did (still a draft, or
+  // withdrawn as one). The status alone cannot tell a withdrawn draft apart.
+  readonly offerSentAt: Date | null;
   readonly employeeNumber: string | null;
   readonly runs: readonly OnboardingAutomationRun[];
   readonly invite: InviteLink | null;
@@ -225,7 +228,7 @@ export class PreHireOnboardingService {
 
   async viewForOffer(offerId: string): Promise<HrOnboardingView | null> {
     const employerId = await this.employerOfOffer(offerId);
-    const offerStatus = (await this.offers.getOfferRecord(offerId)).offer.status;
+    const { offer } = await this.offers.getOfferRecord(offerId);
     // A read after the operator guard: scoped to the employer, not audited per
     // poll (writes below go through the audited platform switch).
     return this.tenantContext.run(
@@ -238,7 +241,8 @@ export class PreHireOnboardingService {
           : null;
         return {
           onboarding,
-          offerStatus,
+          offerStatus: offer.status,
+          offerSentAt: offer.sentAt,
           employeeNumber: employee?.employeeNumber ?? null,
           runs: await this.automation.listRuns(onboarding.id),
           // The link the offer email carries, for HR to copy if the

@@ -57,6 +57,8 @@ type Run = {
 type HrCase = PreHireOnboarding & {
   readonly offerId: string;
   readonly offerStatus: 'draft' | 'sent' | 'accepted' | 'declined' | 'withdrawn';
+  // Null when the offer never went out: a draft, or one withdrawn as a draft.
+  readonly offerSentAt: string | null;
   readonly offerDraftUrl: string | null;
   readonly personalEmail: string;
   readonly employeeId: string | null;
@@ -399,19 +401,27 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
   // ---- Where they are ----
 
   const accepted = onboarding.status === 'accepted' || onboarding.status === 'active';
+  // A withdrawn offer may never have gone out, so its status alone does not
+  // say "sent". Older rows without a sent time fall back on the status.
+  const offerSent =
+    onboarding.offerSentAt !== null ||
+    onboarding.offerStatus === 'sent' ||
+    onboarding.offerStatus === 'accepted' ||
+    onboarding.offerStatus === 'declined';
   const stages: readonly Stage[] = (() => {
     const raw: { label: string; done: boolean; note: string | null }[] = [
       {
-        label: onboarding.offerStatus === 'draft' ? 'Offer draft' : 'Offer sent',
-        done: onboarding.offerStatus !== 'draft',
-        note:
-          onboarding.offerStatus === 'draft'
-            ? offerRun?.status === 'succeeded'
+        label: offerSent ? 'Offer sent' : 'Offer draft',
+        done: offerSent,
+        note: !offerSent
+          ? closed
+            ? 'Never sent'
+            : offerRun?.status === 'succeeded'
               ? 'Ready to review in Gmail'
               : null
-            : onboarding.status === 'invited'
-              ? `Valid to ${shortDate(onboarding.offerValidUntil)}`
-              : null,
+          : onboarding.status === 'invited'
+            ? `Valid to ${shortDate(onboarding.offerValidUntil)}`
+            : null,
       },
       {
         label: onboarding.status === 'declined' ? 'Declined' : 'Accepted',
@@ -825,14 +835,21 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
               .join(' · ')}
           </span>
         </div>
-        <button
-          aria-label="Refresh onboarding"
-          className="icon-button"
-          type="button"
-          onClick={() => void refetch()}
-        >
-          <IconRefresh aria-hidden="true" size={theme.icon.size.md} stroke={theme.icon.stroke.md} />
-        </button>
+        {/* A closed case no longer changes, so there is nothing to refresh. */}
+        {!closed || running ? (
+          <button
+            aria-label="Refresh onboarding"
+            className="icon-button"
+            type="button"
+            onClick={() => void refetch()}
+          >
+            <IconRefresh
+              aria-hidden="true"
+              size={theme.icon.size.md}
+              stroke={theme.icon.stroke.md}
+            />
+          </button>
+        ) : null}
       </header>
 
       <ol aria-label="Onboarding progress" className="onb-stages">
@@ -1050,7 +1067,8 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
       {onboarding.runs.length > 0 ? (
         <details
           className="onb-activity"
-          open={running !== null || onboarding.runs[0]?.status === 'failed'}
+          // On a closed case an old failure is history, not something to fix.
+          open={running !== null || (!closed && onboarding.runs[0]?.status === 'failed')}
         >
           <summary>
             {icon(IconChevronRight, 'onb-activity-chevron')}
@@ -1076,7 +1094,7 @@ export const PreHireOnboardingPanel = ({ offerId }: { readonly offerId: string }
                   {item.message ? (
                     <span
                       className={
-                        item.status === 'failed'
+                        item.status === 'failed' && !closed
                           ? 'onb-event-message is-problem'
                           : 'onb-event-message'
                       }

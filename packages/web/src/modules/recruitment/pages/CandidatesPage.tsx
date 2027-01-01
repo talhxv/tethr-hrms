@@ -10,6 +10,7 @@ import {
 import type { MainColorName } from '@hrms/ui';
 import {
   IconAlertTriangle,
+  IconChevronRight,
   IconFileText,
   IconFilterOff,
   IconPlus,
@@ -162,6 +163,10 @@ type OfferRecord = {
   readonly hiredEmployeeId: string | null;
   readonly notes: string | null;
 };
+
+// Offers that have ended without a hire: kept as history, folded away.
+const isPastOffer = (offer: OfferRecord): boolean =>
+  offer.status === 'withdrawn' || offer.status === 'declined';
 
 // HR moves an application along this ladder; the labels are the words HR uses
 // out loud, not the stage keys the API stores.
@@ -833,6 +838,86 @@ export const CandidatesPage = () => {
                   }
                 };
 
+                // One offer: its status, figures and actions, then its onboarding.
+                const offerRow = (offer: OfferRecord) => (
+                  <div className="record-inline-actions" key={offer.id}>
+                    <StatusChip
+                      color={
+                        offer.status === 'accepted'
+                          ? 'green'
+                          : offer.status === 'sent'
+                            ? 'blue'
+                            : offer.status === 'declined'
+                              ? 'red'
+                              : 'gray'
+                      }
+                      label={offer.status === 'draft' ? 'Offer draft' : `Offer ${offer.status}`}
+                    />
+                    <span className="employee-secondary">
+                      {formatMoney(offer.baseSalary, offer.salaryCurrency)} a month · starts{' '}
+                      {formatDate(offer.startDate)}
+                    </span>
+                    {offer.status === 'draft' ? (
+                      <>
+                        <button
+                          className="button button-secondary"
+                          onClick={() => void onOfferAction('send', offer)}
+                          type="button"
+                        >
+                          Mark sent
+                        </button>
+                        <button
+                          className="button button-secondary"
+                          onClick={() => void onOfferAction('withdraw', offer)}
+                          type="button"
+                        >
+                          Withdraw
+                        </button>
+                      </>
+                    ) : null}
+                    {offer.status === 'sent' ? (
+                      <>
+                        <button
+                          className="button button-primary"
+                          disabled={acceptingOffer}
+                          onClick={() => void onOfferAction('accept', offer)}
+                          type="button"
+                        >
+                          Record acceptance & hire
+                        </button>
+                        <button
+                          className="button button-secondary"
+                          onClick={() => void onOfferAction('withdraw', offer)}
+                          type="button"
+                        >
+                          Withdraw
+                        </button>
+                        <button
+                          className="button button-secondary"
+                          onClick={() => void onOfferAction('decline', offer)}
+                          type="button"
+                        >
+                          Record decline
+                        </button>
+                      </>
+                    ) : null}
+                    {offer.hiredEmployeeId ? (
+                      <span className="employee-secondary">Employee created</span>
+                    ) : null}
+                    <PreHireOnboardingPanel offerId={offer.id} />
+                  </div>
+                );
+                // Withdrawn and declined offers are history. Next to a live
+                // offer they fold away under "Earlier offers"; with no live
+                // offer the latest stays in view, so HR sees how it ended.
+                const applicationOffers = offers.filter(
+                  (offer) => offer.applicationId === application.id,
+                );
+                const liveOffers = applicationOffers.filter((offer) => !isPastOffer(offer));
+                const pastOffers = applicationOffers.filter(isPastOffer);
+                const shownOffers = liveOffers.length > 0 ? liveOffers : pastOffers.slice(0, 1);
+                const foldedOffers = liveOffers.length > 0 ? pastOffers : pastOffers.slice(1);
+
                 return (
                   <div className="record-item" key={application.id}>
                     <div>
@@ -953,78 +1038,22 @@ export const CandidatesPage = () => {
                         Save
                       </button>
 
-                      {offers
-                        .filter((offer) => offer.applicationId === application.id)
-                        .map((offer) => (
-                          <div className="record-inline-actions" key={offer.id}>
-                            <StatusChip
-                              color={
-                                offer.status === 'accepted'
-                                  ? 'green'
-                                  : offer.status === 'sent'
-                                    ? 'blue'
-                                    : offer.status === 'declined'
-                                      ? 'red'
-                                      : 'gray'
-                              }
-                              label={
-                                offer.status === 'draft' ? 'Offer draft' : `Offer ${offer.status}`
-                              }
+                      {shownOffers.map(offerRow)}
+                      {foldedOffers.length > 0 ? (
+                        <details className="offer-history">
+                          <summary>
+                            <IconChevronRight
+                              aria-hidden="true"
+                              className="offer-history-chevron"
+                              size={theme.icon.size.sm}
+                              stroke={theme.icon.stroke.sm}
                             />
-                            <span className="employee-secondary">
-                              {formatMoney(offer.baseSalary, offer.salaryCurrency)} a month · starts{' '}
-                              {formatDate(offer.startDate)}
-                            </span>
-                            {offer.status === 'draft' ? (
-                              <>
-                                <button
-                                  className="button button-secondary"
-                                  onClick={() => void onOfferAction('send', offer)}
-                                  type="button"
-                                >
-                                  Mark sent
-                                </button>
-                                <button
-                                  className="button button-secondary"
-                                  onClick={() => void onOfferAction('withdraw', offer)}
-                                  type="button"
-                                >
-                                  Withdraw
-                                </button>
-                              </>
-                            ) : null}
-                            {offer.status === 'sent' ? (
-                              <>
-                                <button
-                                  className="button button-primary"
-                                  disabled={acceptingOffer}
-                                  onClick={() => void onOfferAction('accept', offer)}
-                                  type="button"
-                                >
-                                  Record acceptance & hire
-                                </button>
-                                <button
-                                  className="button button-secondary"
-                                  onClick={() => void onOfferAction('withdraw', offer)}
-                                  type="button"
-                                >
-                                  Withdraw
-                                </button>
-                                <button
-                                  className="button button-secondary"
-                                  onClick={() => void onOfferAction('decline', offer)}
-                                  type="button"
-                                >
-                                  Record decline
-                                </button>
-                              </>
-                            ) : null}
-                            {offer.hiredEmployeeId ? (
-                              <span className="employee-secondary">Employee created</span>
-                            ) : null}
-                            <PreHireOnboardingPanel offerId={offer.id} />
-                          </div>
-                        ))}
+                            Earlier offers
+                            <span className="employee-secondary">{foldedOffers.length}</span>
+                          </summary>
+                          <div className="offer-history-list">{foldedOffers.map(offerRow)}</div>
+                        </details>
+                      ) : null}
 
                       {offerError ? (
                         <p className="auth-error" role="alert">

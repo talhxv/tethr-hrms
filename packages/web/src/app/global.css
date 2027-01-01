@@ -10069,6 +10069,49 @@ label.record-field-label {
   gap: 2px;
 }
 
+/* Withdrawn and declined offers, folded under the live one. */
+.offer-history {
+  margin-top: var(--hrms-space-2);
+}
+
+.offer-history summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--hrms-space-2);
+  border-radius: var(--hrms-radius-sm);
+  color: var(--hrms-color-text-secondary);
+  font-size: var(--hrms-font-size-sm);
+  cursor: pointer;
+  list-style: none;
+}
+
+.offer-history summary::-webkit-details-marker {
+  display: none;
+}
+
+.offer-history summary:hover {
+  color: var(--hrms-color-text-primary);
+}
+
+.offer-history summary:focus-visible {
+  outline: 3px solid var(--hrms-color-border-blue);
+  outline-offset: 1px;
+}
+
+.offer-history-chevron {
+  transition: transform var(--hrms-animation-duration-fast) var(--hrms-animation-easing-out);
+}
+
+.offer-history[open] .offer-history-chevron {
+  transform: rotate(90deg);
+}
+
+.offer-history-list {
+  display: grid;
+  gap: var(--hrms-space-3);
+  margin-top: var(--hrms-space-3);
+}
+
 /* What the workflow did, newest first. */
 .onb-activity summary {
   display: flex;
@@ -10190,7 +10233,8 @@ label.record-field-label {
     animation: none;
   }
 
-  .onb-activity-chevron {
+  .onb-activity-chevron,
+  .offer-history-chevron {
     transition: none;
   }
 }

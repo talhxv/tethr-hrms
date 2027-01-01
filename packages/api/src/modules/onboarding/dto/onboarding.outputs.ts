@@ -127,6 +127,10 @@ export class OnboardingCaseView extends PreHireOnboardingView {
   @Field()
   offerStatus!: string;
 
+  // Null when the offer never went out (a draft, or withdrawn as one).
+  @Field(() => String, { nullable: true })
+  offerSentAt!: string | null;
+
   @Field()
   personalEmail!: string;
 
@@ -365,6 +369,7 @@ export const toCaseView = (view: HrOnboardingView): OnboardingCaseView => {
     ndaUrl: onboarding.ndaUrl,
     offerId: onboarding.offerId,
     offerStatus: view.offerStatus,
+    offerSentAt: iso(view.offerSentAt),
     personalEmail: onboarding.personalEmail,
     employeeId: onboarding.employeeId,
     employeeNumber: view.employeeNumber,
